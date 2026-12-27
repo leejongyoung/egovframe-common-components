@@ -15,7 +15,11 @@ import org.springframework.web.bind.annotation.ModelAttribute;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.context.request.RequestAttributes;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 
+import egovframework.com.cmm.LoginVO;
 import egovframework.com.cmm.exception.EgovAccessDeniedException;
 import egovframework.com.cmm.service.EgovFileMngService;
 import egovframework.com.cmm.service.FileVO;
@@ -90,12 +94,19 @@ public class EgovFileMngController {
 			}
 		}
 
+		// 이 세션의 화면이 만든 목록 토큰만 받는다.
+		if (!decodedAtchFileId.isEmpty()) {
+			EgovAttachmentGrants.assertListAllowed(request, decodedAtchFileId);
+		}
+
 		fileVO.setAtchFileId(decodedAtchFileId);
 		List<FileVO> result = fileService.selectFileInfs(fileVO);
 
 		// FileId를 유추하지 못하도록 세션ID와 함께 암호화하여 표시한다. (2022.12.06 추가) - 파일아이디가 유추 불가능하도록 조치
 		for (FileVO file : result) {
 			String sessionId = request.getSession().getId();
+			// 2026.11.25 KVE-2026-3293 조치 - 토큰을 발급한 첨부만 이 세션에서 다운로드할 수 있다
+			EgovAttachmentGrants.allowDownload(request, file.getAtchFileId());
 			String toEncrypt = sessionId + "|" + file.getAtchFileId();
 			file.setAtchFileId(Base64.getEncoder().encodeToString(cryptoService.encrypt(toEncrypt).getBytes()));
 		}
@@ -137,6 +148,11 @@ public class EgovFileMngController {
 			}
 		}
 
+		// 이 세션의 화면이 만든 목록 토큰만 받는다.
+		if (!decodedAtchFileId.isEmpty()) {
+			EgovAttachmentGrants.assertListAllowed(request, decodedAtchFileId);
+		}
+
 		fileVO.setAtchFileId(decodedAtchFileId);
 
 		List<FileVO> result = fileService.selectFileInfs(fileVO);
@@ -144,6 +160,8 @@ public class EgovFileMngController {
 		// FileId를 유추하지 못하도록 세션ID와 함께 암호화하여 표시한다. (2022.12.06 추가) - 파일아이디가 유추 불가능하도록 조치
 		for (FileVO file : result) {
 			String sessionId = request.getSession().getId();
+			// 2026.11.25 KVE-2026-3293 조치 - 토큰을 발급한 첨부만 이 세션에서 다운로드할 수 있다
+			EgovAttachmentGrants.allowDownload(request, file.getAtchFileId());
 			String toEncrypt = sessionId + "|" + file.getAtchFileId();
 			file.setAtchFileId(Base64.getEncoder().encodeToString(cryptoService.encrypt(toEncrypt).getBytes()));
 		}
@@ -207,6 +225,13 @@ public class EgovFileMngController {
 	public static String encrypt(String atchFileId) {
 		String returnVal = "";
 		if (atchFileId != null && !"".equals(atchFileId)) {
+			// 화면이 목록 토큰을 만들 때 이 세션에 목록 조회 허가를 함께 발급한다.
+			// /cmm/fms/selectFileInfs.do, selectFileInfsForUpdate.do 는 토큰 복호화와 별개로 이 허가를 확인한다.
+			RequestAttributes attrs = RequestContextHolder.getRequestAttributes();
+			if (attrs instanceof ServletRequestAttributes && Boolean.TRUE.equals(EgovUserDetailsHelper.isAuthenticated())
+					&& EgovUserDetailsHelper.getAuthenticatedUser() instanceof LoginVO) {
+				EgovAttachmentGrants.allowList(((ServletRequestAttributes) attrs).getRequest(), atchFileId);
+			}
 			returnVal = cryptoService.encrypt(atchFileId);
 		}
 		return returnVal;
@@ -221,6 +246,13 @@ public class EgovFileMngController {
 	public static String encryptSession(String atchFileId, String sessionId) {
 		String returnVal = "";
 		if (atchFileId != null && !"".equals(atchFileId)) {
+			// 화면이 이미지 토큰을 만들 때 이 세션에 조회 허가를 함께 발급한다.
+			// /cmm/fms/getImage.do 는 토큰 복호화와 별개로 이 허가를 확인한다. 비로그인 화면에서는 발급하지 않는다(getImage.do 가 로그인을 요구).
+			RequestAttributes attrs = RequestContextHolder.getRequestAttributes();
+			if (attrs instanceof ServletRequestAttributes && Boolean.TRUE.equals(EgovUserDetailsHelper.isAuthenticated())
+					&& EgovUserDetailsHelper.getAuthenticatedUser() instanceof LoginVO) {
+				EgovAttachmentGrants.allowDownload(((ServletRequestAttributes) attrs).getRequest(), atchFileId);
+			}
 			String toEncrypt = sessionId + "|" + atchFileId;
 			returnVal = Base64.getEncoder().encodeToString(cryptoService.encrypt(toEncrypt).getBytes());
 		}
