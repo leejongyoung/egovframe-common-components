@@ -93,6 +93,18 @@ public class EgovIndvdlSchdulManageController {
 	private EgovFileMngUtil fileUtil;
 
 	/**
+	 * 2026.11.25 KVE-2026-3297 조치 - 월/주/일 목록을 본인 일정으로 제한한다(관리자는 전체).
+	 * 요청 파라미터로 들어온 같은 이름의 값은 서버 값으로 덮어쓴다.
+	 */
+	@SuppressWarnings({ "rawtypes", "unchecked" })
+	private void putSchdulOwnerFilter(Map commandMap) {
+		Object principal = EgovUserDetailsHelper.getAuthenticatedUser();
+		LoginVO loginVO = principal instanceof LoginVO ? (LoginVO) principal : null;
+		commandMap.put("uniqId", loginVO == null ? "" : EgovStringUtil.isNullToString(loginVO.getUniqId()));
+		commandMap.put("adminAt", EgovAuthorizationHelper.isAdmin() ? "Y" : "N");
+	}
+
+	/**
 	 * 메인페이지/일정관리조회
 	 * 
 	 * @param model
@@ -185,6 +197,7 @@ public class EgovIndvdlSchdulManageController {
 		model.addAttribute("month", iNowMonth);
 		model.addAttribute("day", iNowDay);
 
+		putSchdulOwnerFilter(commandMap);
 		List<EgovMap> resultList = egovIndvdlSchdulManageService.selectIndvdlSchdulManageRetrieve(commandMap);
 		model.addAttribute("resultList", resultList);
 
@@ -332,6 +345,7 @@ public class EgovIndvdlSchdulManageController {
 		commandMap.put("schdulBgnde", listWeek.get(0));
 		commandMap.put("schdulEndde", listWeek.get(listWeek.size() - 1));
 
+		putSchdulOwnerFilter(commandMap);
 		List resultList = egovIndvdlSchdulManageService.selectIndvdlSchdulManageRetrieve(commandMap);
 		model.addAttribute("resultList", resultList);
 
@@ -396,6 +410,7 @@ public class EgovIndvdlSchdulManageController {
 		commandMap.put("searchMonth", sSearchDate);
 		commandMap.put("searchMode", "MONTH");
 
+		putSchdulOwnerFilter(commandMap);
 		List<EgovMap> resultList = egovIndvdlSchdulManageService.selectIndvdlSchdulManageRetrieve(commandMap);
 		model.addAttribute("resultList", resultList);
 
@@ -509,6 +524,8 @@ public class EgovIndvdlSchdulManageController {
 		EgovAuthorizationHelper.assertAdminOrOwner(existingSchdul.getFrstRegisterId());
 
 		egovIndvdlSchdulManageService.deleteIndvdlSchdulManage(indvdlSchdulManageVO);
+		// 일정에 붙은 첨부도 함께 지운다. 첨부 ID 는 요청값이 아니라 소유권을 확인한 원본의 것을 쓴다.
+		deleteAttachments(existingSchdul.getAtchFileId());
 		return "redirect:/cop/smt/sim/EgovIndvdlSchdulManageList.do";
 	}
 
@@ -932,6 +949,24 @@ public class EgovIndvdlSchdulManageController {
 	 * 개인일정(종류 2)만 돌려준다. 같은 테이블의 부서일정(종류 1)이나 없는 일정이면 거부한다
 	 * (개인일정 경로로 부서일정을 수정·삭제해 부서일정의 같은 부서 검사를 우회하는 것 차단).
 	 */
+	/**
+	 * 첨부 그룹의 파일을 모두 지운다: 파일마다 실제 파일과 상세 기록을 지우고, 첨부 그룹은 사용 안 함으로 바꾼다.
+	 */
+	private void deleteAttachments(String atchFileId) {
+		if (atchFileId == null || atchFileId.isEmpty()) {
+			return;
+		}
+		FileVO group = new FileVO();
+		group.setAtchFileId(atchFileId);
+		List<FileVO> files = fileMngService.selectFileInfs(group);
+		if (files != null) {
+			for (FileVO file : files) {
+				fileMngService.deleteFileInf(file);
+			}
+		}
+		fileMngService.deleteAllFileInf(group);
+	}
+
 	private IndvdlSchdulManageVO requirePersonalSchdul(IndvdlSchdulManageVO indvdlSchdulManageVO) {
 		IndvdlSchdulManageVO stored = egovIndvdlSchdulManageService.selectIndvdlSchdulManageDetailVO(indvdlSchdulManageVO);
 		return EgovAuthorizationHelper.requireTarget(stored != null && "2".equals(stored.getSchdulKindCode()) ? stored : null);

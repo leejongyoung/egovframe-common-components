@@ -8,13 +8,12 @@ contributions to `eGovFramework/egovframe-common-components`.
 
 - `main` must remain byte-identical to upstream `main`. Never commit to it.
   `.github/workflows/sync-upstream-main.yml` fast-forwards it daily and on
-  manual dispatch. Divergence fails without force-pushing.
+  manual dispatch. Divergence is reported without force-pushing. Integration needs a reviewed fork PR.
 - `work` is this fork's default integration branch. Develop upstream-bound
   changes on a topic from `main`; develop fork infrastructure on a topic from
   `work`. Open a fork PR against `work` and review its CI before submission.
-- `work` follows `main`: when an upstream release tag appears or a tracked upstream PR merges, open a fork PR merging `main` into `work` and check fork CI before merging. No auto-merge workflow (it would skip fork PR review).
-- Upstream also has 3.9.x, 3.10.x, 4.0.x, 4.1.x, 4.2.x, 4.3.x, 5.0.x and contributor branches. This setup does not change or sync
-  those branches; inspect their roles before creating any extra tracks.
+- `work` follows `main`: review the proposed sync PR and check fork CI before merging. No auto-merge workflow (it would skip fork PR review).
+- Numeric `x.y.x` release lines are separate fast-forward mirrors. Never merge them into `work`.
 
 Upstream's existing workflows target `main`. The separate fork CI targets
 `work` PRs and pushes and runs: Maven verify with tests skipped, matching upstream CI (JDK 17).
