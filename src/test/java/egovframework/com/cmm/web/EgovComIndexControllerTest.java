@@ -6,10 +6,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.view;
 
-import org.egovframe.rte.fdl.cmmn.exception.BaseRuntimeException;
-import org.junit.jupiter.api.Test;
-
 import java.lang.reflect.Proxy;
+
+import org.egovframe.rte.fdl.cmmn.exception.BaseRuntimeException;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 
 import egovframework.com.cmm.LoginVO;
 import egovframework.com.cmm.service.EgovProperties;
@@ -76,11 +78,13 @@ public class EgovComIndexControllerTest extends EgovAbstractTestJUnit {
 		;
 	}
 
-	// #34: 다른 테스트가 남긴 인증 상태에 의존하지 않도록 시드 사용자(USER, GNR)로 인증 상태를 직접 구성하고 끝나면 되돌린다.
-	@Test
-	public void test4setContent() throws BaseRuntimeException, Exception {
-		EgovUserDetailsHelper helper = new EgovUserDetailsHelper();
-		EgovUserDetailsService previous = helper.getEgovUserDetailsService();
+	// 공통 웹 로그 인터셉터도 매 요청마다 정적 인증 서비스를 조회한다.
+	private final EgovUserDetailsHelper helper = new EgovUserDetailsHelper();
+	private EgovUserDetailsService previous;
+
+	@BeforeEach
+	void authenticate() {
+		previous = helper.getEgovUserDetailsService();
 		LoginVO seedUser = new LoginVO();
 		seedUser.setId("USER");
 		seedUser.setUserSe("GNR");
@@ -96,14 +100,15 @@ public class EgovComIndexControllerTest extends EgovAbstractTestJUnit {
 						return null;
 					}
 				}));
-		try {
-			performSetContent();
-		} finally {
-			helper.setEgovUserDetailsService(previous);
-		}
 	}
 
-	private void performSetContent() throws Exception {
+	@AfterEach
+	void restoreAuthentication() {
+		helper.setEgovUserDetailsService(previous);
+	}
+
+	@Test
+	public void test4setContent() throws Exception {
 		mockMvc.perform(get("/EgovContent.do"))
 
 				.andExpect(status().isOk())
