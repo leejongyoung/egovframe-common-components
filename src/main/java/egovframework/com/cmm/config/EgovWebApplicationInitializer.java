@@ -2,11 +2,14 @@ package egovframework.com.cmm.config;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.boot.builder.SpringApplicationBuilder;
+import org.springframework.context.annotation.ImportResource;
 import org.springframework.util.ObjectUtils;
 import org.springframework.web.WebApplicationInitializer;
 import org.egovframe.rte.fdl.security.config.EgovSecurityConfig;
 import org.springframework.web.context.ContextLoaderListener;
 import org.springframework.web.context.WebApplicationContext;
+import org.springframework.web.context.support.GenericWebApplicationContext;
 import org.springframework.web.context.support.XmlWebApplicationContext;
 import org.springframework.web.filter.DelegatingFilterProxy;
 import org.springframework.web.multipart.support.MultipartFilter;
@@ -58,6 +61,10 @@ public class EgovWebApplicationInitializer implements WebApplicationInitializer 
 
 	private static final Logger LOGGER = LoggerFactory.getLogger(EgovWebApplicationInitializer.class);
 
+	@ImportResource("classpath*:egovframework/spring/com/**/context-*.xml")
+	static class RootConfiguration {
+	}
+
     private static final String TMP_LOCATION = "";						// 업로드 임시 디렉터리, 빈 문자열이면 컨테이너 기본 tmp 사용
     private static final long DEFAULT_MAX_SIZE = 104857600L;			// 개별파일 최대크기 (100MB)
     private static final long DEFAULT_MAX_REQUEST_SIZE = 104857600L;	// 전체요청 쵀대크기 (100MB)
@@ -85,11 +92,11 @@ public class EgovWebApplicationInitializer implements WebApplicationInitializer 
 		//-------------------------------------------------------------
 		// Spring ServletContextListener 설정
 		// -------------------------------------------------------------
-		XmlWebApplicationContext rootContext = new XmlWebApplicationContext(); // NOPMD - CloseResource(리소스 닫기)
-		rootContext.setConfigLocations(new String[] { "classpath*:egovframework/spring/com/**/context-*.xml" });
-		//rootContext.setConfigLocations(new String[] { "classpath*:egovframework/spring/com/context-*.xml","classpath*:egovframework/spring/com/*/context-*.xml" });
-		rootContext.refresh();
-		rootContext.start();
+		// 필터 순서와 매핑은 아래에서 직접 등록하므로 Boot의 자동 서블릿 등록과 중복하지 않습니다.
+		WebApplicationContext rootContext = (WebApplicationContext) new SpringApplicationBuilder(RootConfiguration.class)
+				.contextFactory(type -> new GenericWebApplicationContext(servletContext))
+				.registerShutdownHook(false)
+				.run();
 
 		servletContext.addListener(new ContextLoaderListener(rootContext));
 

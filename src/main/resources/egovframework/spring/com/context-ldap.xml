@@ -8,8 +8,11 @@
 
 	<ldap:ldap-template id="ldapTemplate" />
 
-	<bean id="jsonView" class="org.springframework.web.servlet.view.json.MappingJackson2JsonView" >
-        <property name="extractValueFromSingleKeyModel" value="true"/>
+	<bean id="jsonView" class="org.springframework.web.servlet.view.json.JacksonJsonView">
+		<constructor-arg>
+			<bean class="tools.jackson.databind.json.JsonMapper" factory-method="builderWithJackson2Defaults"/>
+		</constructor-arg>
+		<property name="extractValueFromSingleKeyModel" value="true"/>
 	</bean>
 
 </beans>

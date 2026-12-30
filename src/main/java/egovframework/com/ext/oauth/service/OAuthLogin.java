@@ -1,5 +1,6 @@
 package egovframework.com.ext.oauth.service;
 
+import java.io.IOException;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -7,14 +8,16 @@ import org.apache.commons.lang3.StringUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.scribejava.core.builder.ServiceBuilder;
 import com.github.scribejava.core.model.OAuth2AccessToken;
 import com.github.scribejava.core.model.OAuthRequest;
 import com.github.scribejava.core.model.Response;
 import com.github.scribejava.core.model.Verb;
 import com.github.scribejava.core.oauth.OAuth20Service;
+
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 /**
  * OAuth 로그인
@@ -38,7 +41,7 @@ public class OAuthLogin {
 	private final OAuth20Service oauthService;
 	private final OAuthVO oauthVO;
 
-	private static final ObjectMapper MAPPER = new ObjectMapper(); // 매 요청마다 객체를 생성하지 않기 위함
+	private static final JsonMapper MAPPER = JsonMapper.builderWithJackson2Defaults().build();
 
 	private static final Logger LOGGER = LoggerFactory.getLogger(OAuthLogin.class);
 
@@ -85,7 +88,7 @@ public class OAuthLogin {
 		return sb.toString();
 	}
 
-	private OAuthUniversalUser parseJson(String body) throws Exception {
+	private OAuthUniversalUser parseJson(String body) throws IOException {
 		// [보안조치] OAuth 프로필 응답(PII 포함)을 INFO 레벨로 그대로 기록하지 않도록 변경.
 		// 운영 환경에서는 로그에 남지 않도록 DEBUG 레벨로 낮추고, 민감정보(ID/이름/이메일 등 값)를
 		// 마스킹한 뒤 기록한다. (CWE-532)
@@ -94,27 +97,31 @@ public class OAuthLogin {
 		}
 		OAuthUniversalUser user = new OAuthUniversalUser();
 
-		JsonNode rootNode = MAPPER.readTree(body);
+		JsonNode rootNode;
+		try {
+			rootNode = MAPPER.readTree(body);
+		} catch (JacksonException e) {
+			// Jackson 3의 비검사 예외를 기존 콜백의 응답 읽기 오류로 전달한다.
+			throw new IOException("OAuth 프로필 응답을 읽을 수 없습니다.", e);
+		}
 
 		if (oauthVO.getOrigin().equals("google")) {
 			user.setServiceName(OAuthConfig.GOOGLE_SERVICE_NAME);
-			user.setUserId(rootNode.path("sub").asText(""));
-			String uname = rootNode.path("name").asText("");
-			user.setUserName(uname);
-//			getEmails(user, rootNode);
+			user.setUserId(rootNode.path("sub").asString(""));
+			user.setUserName(rootNode.path("name").asString(""));
 
 		} else if (oauthVO.getOrigin().equals("naver")) {
 			user.setServiceName(OAuthConfig.NAVER_SERVICE_NAME);
 			JsonNode resNode = rootNode.path("response");
-			user.setUserId(resNode.path("id").asText(""));
-			user.setNickName(resNode.path("nickname").asText(""));
-			user.setEmail(resNode.path("email").asText(""));
+			user.setUserId(resNode.path("id").asString(""));
+			user.setNickName(resNode.path("nickname").asString(""));
+			user.setEmail(resNode.path("email").asString(""));
 
 		} else if (oauthVO.getOrigin().equals("kakao")) {
 			user.setServiceName(OAuthConfig.KAKAO_SERVICE_NAME);
 			JsonNode resNode = rootNode.path("properties");
-			user.setUserId(rootNode.path("id").asText(""));
-			user.setNickName(resNode.path("nickname").asText(""));
+			user.setUserId(rootNode.path("id").asString(""));
+			user.setNickName(resNode.path("nickname").asString(""));
 		}
 
 		// 사용자 식별자는 선택 동의 항목이 아니므로 누락 시 프로필 응답으로 취급하지 않는다.
@@ -125,17 +132,5 @@ public class OAuthLogin {
 
 		return user;
 	}
-
-//	private void getEmails(OAuthUniversalUser user, JsonNode rootNode) {
-//		Iterator<JsonNode> iterEmails = rootNode.path("emails").elements();
-//		while (iterEmails.hasNext()) {
-//			JsonNode emailNode = iterEmails.next();
-//			String type = emailNode.get("type").asText();
-//			if (StringUtils.equals(type, "account")) {
-//				user.setEmail(emailNode.get("value").asText());
-//				break;
-//			}
-//		}
-//	}
 
 }

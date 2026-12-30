@@ -18,30 +18,32 @@
  */
 package egovframework.com.ext.easybatch.item;
 
+import java.sql.PreparedStatement;
+import java.sql.SQLException;
+
 import javax.sql.DataSource;
 
-import org.egovframe.rte.bat.core.item.database.EgovJdbcBatchItemWriter;
-import org.egovframe.rte.bat.core.item.database.support.EgovMethodMapItemPreparedStatementSetter;
-import org.egovframe.rte.bat.core.item.file.transform.EgovFieldExtractor;
-import org.egovframe.rte.bat.core.item.file.transform.EgovFixedLengthLineAggregator;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.batch.core.JobParameters;
-import org.springframework.batch.core.StepExecution;
 import org.springframework.batch.core.annotation.BeforeStep;
-import org.springframework.batch.item.Chunk;
-import org.springframework.batch.item.ExecutionContext;
-import org.springframework.batch.item.ItemStream;
-import org.springframework.batch.item.ItemStreamException;
-import org.springframework.batch.item.ItemStreamWriter;
-import org.springframework.batch.item.ItemWriter;
-import org.springframework.batch.item.file.FlatFileItemWriter;
-import org.springframework.batch.item.file.transform.DelimitedLineAggregator;
-import org.springframework.batch.item.file.transform.FieldExtractor;
-import org.springframework.batch.item.file.transform.LineAggregator;
+import org.springframework.batch.core.job.parameters.JobParameters;
+import org.springframework.batch.core.step.StepExecution;
+import org.springframework.batch.infrastructure.item.Chunk;
+import org.springframework.batch.infrastructure.item.ExecutionContext;
+import org.springframework.batch.infrastructure.item.ItemStream;
+import org.springframework.batch.infrastructure.item.ItemStreamException;
+import org.springframework.batch.infrastructure.item.ItemStreamWriter;
+import org.springframework.batch.infrastructure.item.ItemWriter;
+import org.springframework.batch.infrastructure.item.database.ItemPreparedStatementSetter;
+import org.springframework.batch.infrastructure.item.database.JdbcBatchItemWriter;
+import org.springframework.batch.infrastructure.item.file.FlatFileItemWriter;
+import org.springframework.batch.infrastructure.item.file.transform.BeanWrapperFieldExtractor;
+import org.springframework.batch.infrastructure.item.file.transform.DelimitedLineAggregator;
+import org.springframework.batch.infrastructure.item.file.transform.ExtractorLineAggregator;
+import org.springframework.batch.infrastructure.item.file.transform.FormatterLineAggregator;
 import org.springframework.core.io.FileSystemResource;
-import org.springframework.core.io.Resource;
-import org.springframework.core.io.WritableResource;
+import org.springframework.jdbc.core.StatementCreatorUtils;
+import org.springframework.jdbc.core.namedparam.BeanPropertySqlParameterSource;
 
 /**
  * @author 서경석
@@ -81,259 +83,201 @@ public class DefaultItemWriter<T> implements ItemStreamWriter<T> {
 	private static final String FIXED_LENGTH_FILE_TYPE = "fixedLengthFile";
 	private static final String JDBC_DB_TYPE = "jdbcDb";
 
-	// XML 설정 내용을 출력하기 위한 설정
-	boolean printXmlConf = false;
-
-	// 실제 동작하는 Reader
+	private boolean printXmlConf;
 	private ItemWriter<T> writer;
-
-	// 공통 설정
 	private String stepName;
-	private JobParameters jobParameters;
 	private String writerResourceType;
 
-	// File 입력인 경우 사용되는 설정
-	private Resource resource; // 공통
-	private String resourceName; // 공통
-	private String[] fieldNames; // 공통
-	private String names; // 공통
-	private String delimiter; // delimited 방식인 경우
-	private int[] fieldRanges; // fixedLength 방식인 경우
-	private String ranges;
+	private String resourceName;
+	private String[] fieldNames;
+	private String delimiter;
+	private String format;
+	private int lineWidth;
 
-	// DB 입력인 경우 사용되는 설정
 	private DataSource dataSource;
 	private String sql;
 	private String[] params;
-	private String tempParams;
 
 	public void setDataSource(DataSource dataSource) {
 		this.dataSource = dataSource;
 	}
 
 	@BeforeStep
-	public void beforeStep(StepExecution stepExecution) throws ClassNotFoundException {
-		this.stepName = stepExecution.getStepName();
-		this.jobParameters = stepExecution.getJobParameters();
+	public void beforeStep(StepExecution stepExecution) {
+		stepName = stepExecution.getStepName();
+		JobParameters jobParameters = stepExecution.getJobExecution().getJobParameters();
+		printXmlConf = Boolean.parseBoolean(jobParameters.getString(stepName + XML_CONF_FLAG_KEY));
+		writerResourceType = jobParameters.getString(stepName + WRITER_RESOURCE_TYPE_KEY);
 
-		String flag = jobParameters.getString(stepName + XML_CONF_FLAG_KEY);
-		if ((flag != null) && "true".equalsIgnoreCase(flag)) {
-			printXmlConf = true;
+		if (DELIMITED_FILE_TYPE.equalsIgnoreCase(writerResourceType)
+			|| FIXED_LENGTH_FILE_TYPE.equalsIgnoreCase(writerResourceType)) {
+			resourceName = jobParameters.getString(stepName + WRITER_RESOURCE_NAME_KEY);
+			String names = jobParameters.getString(stepName + WRITER_FIELD_NAMES_KEY);
+			if (resourceName == null || names == null || names.isEmpty()) {
+				throw new IllegalArgumentException(stepName + "스텝의 Writer 설정에서 resource.name, field.names는 필수입니다.");
+			}
+			fieldNames = names.split(",");
+			if (DELIMITED_FILE_TYPE.equalsIgnoreCase(writerResourceType)) {
+				delimiter = jobParameters.getString(stepName + WRITER_DELIMITER_KEY);
+				if (delimiter == null) {
+					throw new IllegalArgumentException(stepName + WRITER_DELIMITER_KEY + "=, 처럼 구분자를 입력하세요.");
+				}
+			} else {
+				configureFixedLength(jobParameters.getString(stepName + WRITER_FIELD_RANGES_KEY));
+			}
+		} else if (JDBC_DB_TYPE.equalsIgnoreCase(writerResourceType)) {
+			sql = jobParameters.getString(stepName + WRITER_SQL_KEY);
+			String names = jobParameters.getString(stepName + WRITER_PARAMS_KEY);
+			if (sql == null || names == null) {
+				throw new IllegalArgumentException(stepName + "스텝의 Writer 설정에서 sql, params는 필수입니다.");
+			}
+			params = names.split(",");
+		} else {
+			throw new IllegalArgumentException(stepName + WRITER_RESOURCE_TYPE_KEY
+				+ "에 출력 리소스 타입을 지정하세요: delimitedFile, fixedLengthFile, jdbcDb");
 		}
+	}
 
-		// Input Resource Type에 따라 필요한 설정 값 세팅
-		makeWriterConfigValue();
+	private void configureFixedLength(String ranges) {
+		if (ranges == null) {
+			throw new IllegalArgumentException(stepName + WRITER_FIELD_RANGES_KEY + "=9,2 처럼 필드 너비를 입력하세요.");
+		}
+		String[] widths = ranges.split(",");
+		if (widths.length != fieldNames.length) {
+			throw new IllegalArgumentException(stepName + "스텝의 필드 이름과 너비 개수가 일치하지 않습니다.");
+		}
+		StringBuilder pattern = new StringBuilder();
+		lineWidth = 0;
+		for (String width : widths) {
+			int size = Integer.parseInt(width.trim());
+			if (size <= 0) {
+				throw new IllegalArgumentException(stepName + "스텝의 필드 너비는 양수여야 합니다.");
+			}
+			// 오른쪽을 공백으로 채우되, 너비를 넘는 값은 자르지 않고 전체 길이 검사에서 거부한다.
+			pattern.append("%-").append(size).append('s');
+			lineWidth = Math.addExact(lineWidth, size);
+		}
+		format = pattern.toString();
 	}
 
 	@Override
-	public void open(ExecutionContext executionContext)
-		throws ItemStreamException {
-		// ItemReader 생성
-		makeItemWriter();
-
-		if (this.writer instanceof ItemStream) {
-			((ItemStream)this.writer).open(executionContext);
+	public void open(ExecutionContext executionContext) throws ItemStreamException {
+		if (JDBC_DB_TYPE.equalsIgnoreCase(writerResourceType)) {
+			JdbcBatchItemWriter<T> jdbc = new JdbcBatchItemWriter<>();
+			jdbc.setDataSource(dataSource);
+			jdbc.setSql(sql);
+			jdbc.setItemPreparedStatementSetter(new PropertyStatementSetter<>(params));
+			jdbc.setAssertUpdates(true);
+			jdbc.afterPropertiesSet();
+			writer = jdbc;
+		} else {
+			writer = fileWriter();
+		}
+		if (printXmlConf) {
+			LOGGER.info("======= {} WRITER 설정(XML 버전) =========\n{}================================================",
+				stepName, JDBC_DB_TYPE.equalsIgnoreCase(writerResourceType) ? jdbcXml() : fileXml());
+		}
+		if (writer instanceof ItemStream stream) {
+			stream.open(executionContext);
 		}
 	}
 
+	private FlatFileItemWriter<T> fileWriter() {
+		ExtractorLineAggregator<T> aggregator;
+		if (DELIMITED_FILE_TYPE.equalsIgnoreCase(writerResourceType)) {
+			DelimitedLineAggregator<T> delimited = new DelimitedLineAggregator<>();
+			delimited.setDelimiter(delimiter);
+			aggregator = delimited;
+		} else {
+			FormatterLineAggregator<T> fixed = new FormatterLineAggregator<>(format);
+			fixed.setMaximumLength(lineWidth);
+			aggregator = fixed;
+		}
+		aggregator.setFieldExtractor(new BeanWrapperFieldExtractor<>(fieldNames));
+		FlatFileItemWriter<T> file = new FlatFileItemWriter<>(new FileSystemResource(resourceName), aggregator);
+		try {
+			file.afterPropertiesSet();
+		} catch (Exception e) {
+			throw new ItemStreamException(stepName + "스텝의 FlatFileItemWriter 초기화에 실패하였습니다.", e);
+		}
+		return file;
+	}
+
 	@Override
-	public void update(ExecutionContext executionContext)
-		throws ItemStreamException {
-		if (this.writer instanceof ItemStream) {
-			((ItemStream)this.writer).update(executionContext);
+	public void write(Chunk<? extends T> chunk) throws Exception {
+		writer.write(chunk);
+	}
+
+	@Override
+	public void update(ExecutionContext executionContext) throws ItemStreamException {
+		if (writer instanceof ItemStream stream) {
+			stream.update(executionContext);
 		}
 	}
 
 	@Override
 	public void close() throws ItemStreamException {
-		if (this.writer instanceof ItemStream) {
-			((ItemStream)this.writer).close();
+		if (writer instanceof ItemStream stream) {
+			stream.close();
 		}
 	}
 
-	@Override
-    public void write(Chunk<? extends T> chunk) throws Exception {
-        this.writer.write(chunk);
-    }
+	/** writer.params 순서대로 VO 속성을 SQL의 '?'에 바인딩한다. */
+	public static final class PropertyStatementSetter<T> implements ItemPreparedStatementSetter<T> {
 
-	private void makeWriterConfigValue() {
-		if (jobParameters.getString(stepName + WRITER_RESOURCE_TYPE_KEY) != null) {
-			this.writerResourceType = jobParameters.getString(stepName + WRITER_RESOURCE_TYPE_KEY);
+		private final String[] names;
 
-			if (DELIMITED_FILE_TYPE.equalsIgnoreCase(this.writerResourceType)
-				|| FIXED_LENGTH_FILE_TYPE.equalsIgnoreCase(this.writerResourceType)) {
+		public PropertyStatementSetter(String[] names) {
+			this.names = names;
+		}
 
-				// 입력 리소스가 File인 경우 공통 처리 부분
-				this.resourceName = jobParameters.getString(stepName + WRITER_RESOURCE_NAME_KEY);
-				this.names = jobParameters.getString(stepName + WRITER_FIELD_NAMES_KEY);
-
-				if (DELIMITED_FILE_TYPE.equalsIgnoreCase(this.writerResourceType)) {
-					this.delimiter = jobParameters.getString(stepName + WRITER_DELIMITER_KEY);
-					if (this.resourceName == null || this.delimiter == null || this.names == null) {
-						throw new RuntimeException(
-							stepName + "스텝의 Writer 설정에서 resourceName, delimiter, names는 필수입니다. 다음 처럼 설정하세요.\n"
-								+ stepName + ".writer.resourceName=file:./inputs/csvData.csv " + stepName
-								+ ".writer.delimiter=, " + stepName + ".writer.fieldNames=name,age ");
-					}
-				} else {
-					this.ranges = jobParameters.getString(stepName + WRITER_FIELD_RANGES_KEY);
-					if (this.resourceName == null || ranges == null || this.names == null) {
-						throw new RuntimeException(
-							stepName + "스텝의 Reader 설정에서 resourceName, fieldRanges, names는 필수입니다. 다음 처럼 설정하세요.\n"
-								+ stepName + ".writer.resourceName=file:./target/test-outputs/txtOutput.txt " + stepName
-								+ ".writer.fieldRanges=9,2 " + stepName + ".writer.fieldNames=name,age ");
-					}
-
-					String[] rangeArray = ranges.split(",");
-					this.fieldRanges = new int[rangeArray.length];
-					for (int idx = 0; idx < rangeArray.length; idx++) {
-						fieldRanges[idx] = Integer.parseInt(rangeArray[idx]);
-					}
-				}
-
-				this.resource = new FileSystemResource(resourceName);
-				this.fieldNames = names.split(",");
-
-			} else if (JDBC_DB_TYPE.equalsIgnoreCase(this.writerResourceType)) {
-				this.sql = jobParameters.getString(stepName + WRITER_SQL_KEY);
-				tempParams = jobParameters.getString(stepName + WRITER_PARAMS_KEY);
-
-				if (this.sql == null || tempParams == null) {
-					throw new RuntimeException(stepName + "스텝의 Writer 설정에서 sql, params는 필수입니다. 다음 처럼 설정하세요.\n"
-						+ stepName + ".writer.sql=UPDATE CUSTOMER set credit =? where name =? " + stepName
-						+ ".writer.params=credit,name ");
-				}
-
-				this.params = tempParams.split(",");
+		@Override
+		public void setValues(T item, PreparedStatement ps) throws SQLException {
+			BeanPropertySqlParameterSource source = new BeanPropertySqlParameterSource(item);
+			for (int i = 0; i < names.length; i++) {
+				String name = names[i];
+				StatementCreatorUtils.setParameterValue(ps, i + 1, source.getSqlType(name), source.getValue(name));
 			}
+		}
+	}
 
+	private String fileXml() {
+		String aggregator;
+		String settings;
+		if (DELIMITED_FILE_TYPE.equalsIgnoreCase(writerResourceType)) {
+			aggregator = DelimitedLineAggregator.class.getName();
+			settings = "<property name=\"delimiter\" value=\"" + ItemXml.escape(delimiter) + "\" />";
 		} else {
-			throw new RuntimeException(stepName + ".writerResourceType=delimitedFile'처럼, 출력 리소스 타입을 Job 파라미터로 입력하세요.\n"
-				+ "리소스 타입 종류) delimitedFile, fixedLengthFile, jdbcDb");
+			aggregator = FormatterLineAggregator.class.getName();
+			settings = "<constructor-arg value=\"" + format + "\" />\n"
+				+ "  <property name=\"maximumLength\" value=\"" + lineWidth + "\" />";
 		}
+		String lineAggregator = """
+			<bean class="%s">
+			  %s
+			  <property name="fieldExtractor">
+			    <bean class="%s">
+			      <constructor-arg>%s</constructor-arg>
+			    </bean>
+			  </property>
+			</bean>
+			""".formatted(aggregator, settings, BeanWrapperFieldExtractor.class.getName(), ItemXml.stringArray(fieldNames));
+		return ItemXml.fileBean(stepName + ".writer", FlatFileItemWriter.class, resourceName, lineAggregator);
 	}
 
-	private DelimitedLineAggregator<T> makeDelimitedLineAggregator(FieldExtractor<T> fieldExtractor) {
-		DelimitedLineAggregator<T> lineAggregator = new DelimitedLineAggregator<>();
-		lineAggregator.setDelimiter(this.delimiter);
-		lineAggregator.setFieldExtractor(fieldExtractor);
-		return lineAggregator;
-	}
-
-	private EgovFixedLengthLineAggregator<T> makeEgovFixedLengthLineAggregator(FieldExtractor<T> fieldExtractor) {
-		EgovFixedLengthLineAggregator<T> lineAggregator = new EgovFixedLengthLineAggregator<>();
-		lineAggregator.setFieldExtractor(fieldExtractor);
-		lineAggregator.setFieldRanges(fieldRanges);
-		return lineAggregator;
-	}
-
-	private FieldExtractor<T> makeFieldExtractor() {
-		EgovFieldExtractor<T> fieldExtractor = new EgovFieldExtractor<>();
-		fieldExtractor.setNames(this.fieldNames);
-		fieldExtractor.afterPropertiesSet();
-		return fieldExtractor;
-	}
-
-	private void makeItemWriter() {
-		if (DELIMITED_FILE_TYPE.equalsIgnoreCase(this.writerResourceType)
-			|| FIXED_LENGTH_FILE_TYPE.equalsIgnoreCase(this.writerResourceType)) {
-
-			FieldExtractor<T> fieldExtractor = makeFieldExtractor();
-
-			LineAggregator<T> lineAggregator = null;
-
-			if (DELIMITED_FILE_TYPE.equalsIgnoreCase(this.writerResourceType)) {
-				lineAggregator = makeDelimitedLineAggregator(fieldExtractor);
-			} else {
-				lineAggregator = makeEgovFixedLengthLineAggregator(fieldExtractor);
-			}
-
-			this.writer = new FlatFileItemWriter<>();
-			((FlatFileItemWriter<T>)this.writer).setResource((WritableResource) this.resource);
-			((FlatFileItemWriter<T>)this.writer).setLineAggregator(lineAggregator);
-
-			try {
-				((FlatFileItemWriter<T>)this.writer).afterPropertiesSet();
-				// 2026.02.28 KISA 취약점 조치
-			} catch (Exception e) {
-				LOGGER.error("{} 타입의 FlatFileItemWriter 초기화 실패", this.writerResourceType, e);
-				throw new ItemStreamException(
-					this.writerResourceType + " 타입의 File을 write 하기 위한 FlatFileItemWriter 생성에 실패 하였습니다.",e);
-			}
-		} else if (JDBC_DB_TYPE.equalsIgnoreCase(this.writerResourceType)) {
-
-			EgovMethodMapItemPreparedStatementSetter<T> preparedStatementSetter = new EgovMethodMapItemPreparedStatementSetter<>();
-
-			this.writer = new EgovJdbcBatchItemWriter<>();
-			// 2026.02.28 KISA 취약점 조치 일관성을 위해 try-catch 추가
-			try {
-				((EgovJdbcBatchItemWriter<T>)this.writer).setDataSource(this.dataSource);
-				((EgovJdbcBatchItemWriter<T>)this.writer).setParams(this.params);
-				((EgovJdbcBatchItemWriter<T>)this.writer).setSql(this.sql);
-				((EgovJdbcBatchItemWriter<T>)this.writer).setItemPreparedStatementSetter(preparedStatementSetter);
-				((EgovJdbcBatchItemWriter<T>)this.writer).setAssertUpdates(true);
-				((EgovJdbcBatchItemWriter<T>)this.writer).afterPropertiesSet();
-			} catch (IllegalArgumentException e) {
-				throw new ItemStreamException("Data source 또는 SQL properties가 설정되지 않았습니다.", e);
-			} catch (Exception e) {
-				throw new ItemStreamException(
-					this.writerResourceType + " 타입의 DB을 write 하기 위한 JdbcBatchItemWriter 생성에 실패 하였습니다.", e);
-			}
-		}
-
-		printXmlConfig();
-	}
-
-	private void printXmlConfig() {
-		if (printXmlConf) {
-			if (DELIMITED_FILE_TYPE.equalsIgnoreCase(this.writerResourceType)) {
-				LOGGER.info("======= " + stepName + " WRITER 설정(XML 버전) =========\n"
-					+ "<bean id=\"" + stepName
-					+ ".writer\" class=\"org.springframework.batch.item.file.FlatFileItemWriter\" scope=\"step\">\n"
-					+ "  <property name=\"resource\" value=\"" + this.resourceName + "\" />\n"
-					+ "  <property name=\"lineAggregator\">\n"
-					+ "    <bean class=\"org.springframework.batch.item.file.transform.DelimitedLineAggregator\">\n"
-					+ "      <property name=\"delimiter\" value=\"" + this.delimiter + "\" />\n"
-					+ "      <property name=\"fieldExtractor\">\n"
-					+ "        <bean class=\"org.egovframe.rte.bat.core.item.file.transform.EgovFieldExtractor\">\n"
-					+ "          <property name=\"names\" value=\"" + this.names + "\" />\n"
-					+ "        </bean>\n"
-					+ "      </property>\n"
-					+ "    </bean>\n"
-					+ "  </property>\n"
-					+ "</bean>\n"
-					+ "================================================");
-			} else if (FIXED_LENGTH_FILE_TYPE.equalsIgnoreCase(this.writerResourceType)) {
-				LOGGER.info("======= " + stepName + " Writer 설정(XML 버전) =========\n"
-					+ "<bean id=\"" + stepName
-					+ ".writer\" class=\"org.springframework.batch.item.file.FlatFileItemWriter\" scope=\"step\">\n"
-					+ "  <property name=\"resource\" value=\"" + this.resourceName + "\" />\n"
-					+ "  <property name=\"lineAggregator\">\n"
-					+ "    <bean class=\"org.egovframe.rte.bat.core.item.file.transform.EgovFixedLengthLineAggregator\">\n"
-					+ "      <property name=\"fieldRanges\" value=\"" + this.ranges + "\" />\n"
-					+ "      <property name=\"fieldExtractor\">\n"
-					+ "        <bean class=\"org.egovframe.rte.bat.core.item.file.transform.EgovFieldExtractor\">\n"
-					+ "          <property name=\"names\" value=\"" + this.names + "\" />\n"
-					+ "        </bean>\n"
-					+ "      </property>\n"
-					+ "    </bean>\n"
-					+ "  </property>\n"
-					+ "</bean>\n"
-					+ "================================================");
-			} else if (JDBC_DB_TYPE.equalsIgnoreCase(this.writerResourceType)) {
-				LOGGER.info("======= " + stepName + " Writer 설정(XML 버전) =========\n"
-					+ "<bean id=\"" + stepName
-					+ ".writer\" class=\"org.egovframe.rte.bat.core.item.database.EgovJdbcBatchItemWriter\">\n"
-					+ "  <property name=\"assertUpdates\" value=\"true\" />\n"
-					+ "  <property name=\"itemPreparedStatementSetter\">\n"
-					+ "    <bean class=\"org.egovframe.rte.bat.core.item.database.support.EgovMethodMapItemPreparedStatementSetter\" />\n"
-					+ "  </property>\n"
-					+ "  <property name=\"sql\" value=\"" + this.sql + "\" />\n"
-					+ "  <property name=\"params\" value=\"" + this.tempParams + "\" />\n"
-					+ "  <property name=\"dataSource\" ref=\"dataSource\" />\n"
-					+ "</bean>\n"
-					+ "================================================");
-			}
-		}
+	private String jdbcXml() {
+		return """
+			<bean id="%s.writer" class="%s">
+			  <property name="dataSource" ref="dataSource" />
+			  <property name="sql" value="%s" />
+			  <property name="assertUpdates" value="true" />
+			  <property name="itemPreparedStatementSetter">
+			    <bean class="%s">
+			      <constructor-arg>%s</constructor-arg>
+			    </bean>
+			  </property>
+			</bean>
+			""".formatted(ItemXml.escape(stepName), JdbcBatchItemWriter.class.getName(), ItemXml.escape(sql),
+				PropertyStatementSetter.class.getName(), ItemXml.stringArray(params));
 	}
 }

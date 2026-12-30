@@ -3,16 +3,15 @@ package egovframework.com.json;
 import java.io.BufferedReader;
 import java.io.FileReader;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 
 import org.egovframe.rte.fdl.cmmn.exception.BaseRuntimeException;
 
-import com.fasterxml.jackson.core.JsonParseException;
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.JsonMappingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
-
 import lombok.extern.slf4j.Slf4j;
+import tools.jackson.core.JacksonException;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.json.JsonMapper;
 
 @Slf4j
 public class TestJson2ListVO {
@@ -55,32 +54,10 @@ public class TestJson2ListVO {
 				+ "";
 		*/
 		
-		BufferedReader reader = null;
-		String jsonStr = "";
 		String path = TestJson2ListVO.class.getResource("").getPath();
-		
-		try {
-			//reader = new BufferedReader(new FileReader("C:\\eGovFrameDev-4.0.0-64bit\\workspace\\egovframework-all-in-one-AllNew\\src\\test\\java\\egovframework\\com\\json\\list.json"));
-			reader = new BufferedReader(new FileReader(path + "list.json"));
-			String str;
-			
-			while ((str = reader.readLine()) != null) {
-				log.debug(str);
-				jsonStr += str;
-			}
-		} catch (IOException e) {
-			throw new BaseRuntimeException(e);
-		} finally {
-			try {
-				reader.close();
-			} catch (IOException e) {
-				throw new BaseRuntimeException(e);
-			}
-		}
-
-		ObjectMapper objectMapper = new ObjectMapper();
-		try {
-			List<DataSetInfo> readValue = objectMapper.readValue(jsonStr,
+		JsonMapper objectMapper = JsonMapper.builderWithJackson2Defaults().build();
+		try (BufferedReader reader = new BufferedReader(new FileReader(path + "list.json", StandardCharsets.UTF_8))) {
+			List<DataSetInfo> readValue = objectMapper.readValue(reader,
 					new TypeReference<List<DataSetInfo>>() {
 					});
 
@@ -91,11 +68,7 @@ public class TestJson2ListVO {
 				log.debug(vo.getTrainClass());
 				log.debug(vo.getDataSetFile());
 			}
-		} catch (JsonParseException e) {
-			throw new BaseRuntimeException(e);
-		} catch (JsonMappingException e) {
-			throw new BaseRuntimeException(e);
-		} catch (IOException e) {
+		} catch (JacksonException | IOException e) {
 			throw new BaseRuntimeException(e);
 		}
 	}

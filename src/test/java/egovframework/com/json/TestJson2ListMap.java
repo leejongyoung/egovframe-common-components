@@ -1,18 +1,15 @@
 package egovframework.com.json;
 
-import java.io.IOException;
 import java.util.List;
 import java.util.Map;
 
 import org.apache.commons.collections.MapUtils;
 import org.egovframe.rte.fdl.cmmn.exception.BaseRuntimeException;
 
-import com.fasterxml.jackson.core.JsonParseException;
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.JsonMappingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
-
 import lombok.extern.slf4j.Slf4j;
+import tools.jackson.core.JacksonException;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.json.JsonMapper;
 
 @Slf4j
 public class TestJson2ListMap {
@@ -21,7 +18,7 @@ public class TestJson2ListMap {
 	public static void main(String[] args) {
 		String jsonStr = "[{\"name\":\"김씨\", \"friends\":[\"a\", \"b\"]},{\"name\":\"최씨\", \"friends\":[\"c\", \"d\"]}]";
 
-		ObjectMapper objectMapper = new ObjectMapper();
+		JsonMapper objectMapper = JsonMapper.builderWithJackson2Defaults().build();
 		try {
 			List<Map<String, Object>> readValue = objectMapper.readValue(jsonStr,
 					new TypeReference<List<Map<String, Object>>>() {
@@ -34,11 +31,7 @@ public class TestJson2ListMap {
 					log.debug(friend);
 				}
 			}
-		} catch (JsonParseException e) {
-			throw new BaseRuntimeException(e);
-		} catch (JsonMappingException e) {
-			throw new BaseRuntimeException(e);
-		} catch (IOException e) {
+		} catch (JacksonException e) {
 			throw new BaseRuntimeException(e);
 		}
 	}

@@ -7,7 +7,7 @@ import egovframework.com.security.web.CategoryController;
 import jakarta.annotation.Resource;
 import jakarta.servlet.Filter;
 import org.egovframe.rte.fdl.security.config.EgovSecurityConfig;
-import org.egovframe.rte.fdl.security.config.EgovSecurityConfiguration;
+import egovframework.com.cmm.config.CommonSecurityConfiguration;
 import org.egovframe.rte.fdl.security.userdetails.util.EgovUserDetailsHelper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -44,7 +44,7 @@ import static org.junit.jupiter.api.Assertions.*;
  * 원본: org.egovframe.rte.fdl.security.EgovSecurityConfigTest
  */
 @ExtendWith(SpringExtension.class)
-@ContextConfiguration(classes = { EgovSecurityTestDatasource.class, EgovSecurityConfiguration.class, EgovSecurityTestConfig.class })
+@ContextConfiguration(classes = { EgovSecurityTestDatasource.class, CommonSecurityConfiguration.class, EgovSecurityTestConfig.class })
 public class EgovSecurityConfigTest {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(EgovSecurityConfigTest.class);

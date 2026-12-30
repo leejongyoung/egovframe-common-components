@@ -4,7 +4,7 @@ import egovframework.com.security.config.EgovSecurityTestConfig;
 import egovframework.com.security.config.EgovSecurityTestDatasource;
 import egovframework.com.security.userdetails.EgovUserDetailsVO;
 import org.egovframe.rte.fdl.security.config.EgovSecurityConfig;
-import org.egovframe.rte.fdl.security.config.EgovSecurityConfiguration;
+import egovframework.com.cmm.config.CommonSecurityConfiguration;
 import org.egovframe.rte.fdl.security.userdetails.util.EgovUserDetailsHelper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -36,7 +36,7 @@ import static org.junit.jupiter.api.Assertions.*;
  * 원본: org.egovframe.rte.fdl.security.EgovSecurityServiceTest
  */
 @ExtendWith(SpringExtension.class)
-@ContextConfiguration(classes = { EgovSecurityTestDatasource.class, EgovSecurityConfiguration.class, EgovSecurityTestConfig.class })
+@ContextConfiguration(classes = { EgovSecurityTestDatasource.class, CommonSecurityConfiguration.class, EgovSecurityTestConfig.class })
 public class EgovSecurityServiceTest {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(EgovSecurityServiceTest.class);

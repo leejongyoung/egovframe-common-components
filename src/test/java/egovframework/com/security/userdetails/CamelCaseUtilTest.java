@@ -2,7 +2,7 @@ package egovframework.com.security.userdetails;
 
 import egovframework.com.security.config.EgovSecurityTestConfig;
 import egovframework.com.security.config.EgovSecurityTestDatasource;
-import org.egovframe.rte.fdl.security.config.EgovSecurityConfiguration;
+import egovframework.com.cmm.config.CommonSecurityConfiguration;
 import org.egovframe.rte.fdl.security.userdetails.util.CamelCaseUtil;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -15,7 +15,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
  * 원본: org.egovframe.rte.fdl.security.userdetails.CamelCaseUtilTest
  */
 @ExtendWith(SpringExtension.class)
-@ContextConfiguration(classes = { EgovSecurityTestDatasource.class, EgovSecurityConfiguration.class, EgovSecurityTestConfig.class })
+@ContextConfiguration(classes = { EgovSecurityTestDatasource.class, CommonSecurityConfiguration.class, EgovSecurityTestConfig.class })
 public class CamelCaseUtilTest {
 
     @Test

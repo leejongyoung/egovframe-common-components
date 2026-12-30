@@ -10,7 +10,7 @@ name: Java CI with Maven
 
 on:
   push:
-    branches: [ "main", "ci/**" ]
+    branches: [ "main", "ci/**", "build/boot4-common-components" ]
   pull_request:
     branches: [ "main" ]
 
@@ -22,6 +22,7 @@ jobs:
       fail-fast: false
       matrix:
         java: [17, 21, 25]
+        boot: ['4.1.4', '4.2.1']
 
     steps:
     - uses: actions/checkout@v7
@@ -52,9 +53,71 @@ jobs:
         db < script/ddl/mysql/com_DDL_mysql.sql
         db < script/dml/mysql/com_DML_mysql.sql
     - name: Build and test
-      run: mvn -B -ntp verify -Ptest -DskipTests=false -DfailIfNoTests=true
+      run: mvn -B -ntp clean verify -Ptest -DskipTests=false -DfailIfNoTests=true -Dspring-boot.version=${{ matrix.boot }}
+    - name: Check test discovery and WAR dependencies
+      run: |
+        python3 - <<'PY'
+        from pathlib import Path
+        from xml.etree import ElementTree
+        from zipfile import ZipFile
+
+        tests = []
+        for report in Path('target/surefire-reports').glob('TEST-*.xml'):
+            for test in ElementTree.parse(report).iter('testcase'):
+                if any(test.find(tag) is not None for tag in ('skipped', 'failure', 'error')):
+                    raise SystemExit(f"Test did not pass: {test.attrib}")
+                tests.append(test.attrib['classname'] + '#' + test.attrib['name'])
+        if len(tests) < 1338:
+            raise SystemExit(f"Only {len(tests)} tests discovered")
+        print(f"{len(tests)} tests passed")
+        Path('tests.txt').write_text(''.join(t + '\n' for t in sorted(tests)))
+        with ZipFile(next(Path('target').glob('*.war'))) as war:
+            libs = {Path(n).name for n in war.namelist() if n.startswith('WEB-INF/lib/')}
+            for prefix in ('spring-boot-${{ matrix.boot }}.jar', 'spring-webmvc-7.', 'spring-security-core-7.', 'spring-batch-core-6.'):
+                if not any(lib.startswith(prefix) for lib in libs):
+                    raise SystemExit(f"Missing {prefix}")
+            for name in war.namelist():
+                if name.startswith('WEB-INF/classes/') and name.endswith('.class'):
+                    with war.open(name) as f:
+                        if int.from_bytes(f.read(8)[6:], 'big') != 61:
+                            raise SystemExit(f"Not Java 17: {name}")
+        PY
+    - uses: actions/upload-artifact@v4
+      with:
+        name: tests-${{ matrix.java }}-${{ matrix.boot }}
+        path: tests.txt
+    - name: Start the WAR on Tomcat 11 and Java 17
+      run: |
+        docker run -d --name common --network host \
+          -v "$PWD/target/egovframe-template-common-components-5.1.0.war:/usr/local/tomcat/webapps/ROOT.war:ro" \
+          tomcat:11.0-jdk17-temurin
+        # 배포 기본 키로는 앱이 직접 반환하는 안내 화면만 열려야 합니다.
+        for attempt in {1..60}; do
+          code=$(curl -s -o page -w '%{http_code}' --max-time 5 http://127.0.0.1:8080/uat/uia/egovLoginUsr.do || true)
+          if [[ $code == 503 ]] && grep -q 'init-crypto-key.sh' page; then
+            exit 0
+          fi
+          sleep 2
+        done
+        docker logs common
+        exit 1
 
     # Optional: Uploads the full dependency graph to GitHub to improve the quality of Dependabot alerts this repository can receive
     - name: Update dependency graph
-      if: github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.java == 17
+      if: github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.java == 17 && matrix.boot == '4.1.4'
       uses: advanced-security/maven-dependency-submission-action@a64327a7329c9939cf675e458452febe1894a70c
+
+  compare-tests:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/download-artifact@v4
+      with:
+        pattern: tests-*
+    - name: Compare JUnit test IDs across all six builds
+      run: |
+        for java in 17 21 25; do
+          for boot in 4.1.4 4.2.1; do
+            diff -u tests-17-4.1.4/tests.txt "tests-$java-$boot/tests.txt"
+          done
+        done

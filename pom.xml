@@ -17,29 +17,45 @@
 		</license>
 	</licenses>
 
-	<parent>
-		<groupId>org.egovframe.web</groupId>
-		<artifactId>egovframe-web-config-parent</artifactId>
-		<version>5.1.0</version>
-	</parent>
-
 	<properties>
-		<!-- 실행환경 5.1.0 -->
+		<java.version>17</java.version>
+		<project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+		<project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
+		<spring-boot.version>4.1.4</spring-boot.version>
 		<egovframe.rte.version>5.1.0</egovframe.rte.version>
 		<!-- 테스트 기본 생략 (실행: -DskipTests=false, DB 테스트는 -Ptest 추가) -->
 		<skipTests>true</skipTests>
 	</properties>
 
+	<dependencyManagement>
+		<dependencies>
+			<!-- Boot가 관리하지 않는 실행환경·공통컴포넌트 라이브러리만 Web 부모에서 가져옵니다. -->
+			<dependency>
+				<groupId>org.springframework.boot</groupId>
+				<artifactId>spring-boot-dependencies</artifactId>
+				<version>${spring-boot.version}</version>
+				<type>pom</type>
+				<scope>import</scope>
+			</dependency>
+			<dependency>
+				<groupId>org.egovframe.web</groupId>
+				<artifactId>egovframe-web-config-parent</artifactId>
+				<version>${egovframe.rte.version}</version>
+				<type>pom</type>
+				<scope>import</scope>
+			</dependency>
+			<dependency>
+				<groupId>org.mybatis</groupId>
+				<artifactId>mybatis-spring</artifactId>
+				<version>4.1.0</version>
+			</dependency>
+		</dependencies>
+	</dependencyManagement>
+
 	<repositories>
 		<repository>
-			<id>mvn2s</id>
-			<url>https://repo1.maven.org/maven2/</url>
-			<releases>
-				<enabled>true</enabled>
-			</releases>
-			<snapshots>
-				<enabled>true</enabled>
-			</snapshots>
+			<id>central</id>
+			<url>https://repo.maven.apache.org/maven2/</url>
 		</repository>
 		<repository>
 			<id>egovframe</id>
@@ -59,6 +75,14 @@
 	</repositories>
 
 	<dependencies>
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot</artifactId>
+		</dependency>
+		<dependency>
+			<groupId>org.springframework.security</groupId>
+			<artifactId>spring-security-access</artifactId>
+		</dependency>
 		<!-- 실행환경 -->
 		<dependency>
 			<groupId>org.egovframe.rte</groupId>
@@ -85,8 +109,8 @@
 			<artifactId>egovframe-rte-fdl-excel</artifactId>
 		</dependency>
 		<dependency>
-			<groupId>org.egovframe.rte</groupId>
-			<artifactId>egovframe-rte-bat-core</artifactId>
+			<groupId>org.springframework.batch</groupId>
+			<artifactId>spring-batch-core</artifactId>
 		</dependency>
 		<dependency>
 			<groupId>org.egovframe.rte</groupId>
@@ -141,7 +165,6 @@
 		<dependency>
 			<groupId>com.zaxxer</groupId>
 			<artifactId>HikariCP</artifactId>
-			<version>6.3.3</version>
 		</dependency>
 
 		<!-- Servlet / JSP / JSTL -->
@@ -153,6 +176,7 @@
 		<dependency>
 			<groupId>jakarta.servlet.jsp</groupId>
 			<artifactId>jakarta.servlet.jsp-api</artifactId>
+			<version>4.0.0</version>
 			<scope>provided</scope>
 		</dependency>
 		<dependency>
@@ -304,14 +328,10 @@
 		</dependency>
 		<dependency>
 			<groupId>com.fasterxml.jackson.core</groupId>
-			<artifactId>jackson-core</artifactId>
-		</dependency>
-		<dependency>
-			<groupId>com.fasterxml.jackson.core</groupId>
 			<artifactId>jackson-annotations</artifactId>
 		</dependency>
 		<dependency>
-			<groupId>com.fasterxml.jackson.core</groupId>
+			<groupId>tools.jackson.core</groupId>
 			<artifactId>jackson-databind</artifactId>
 		</dependency>
 
@@ -455,17 +475,14 @@
 	</dependencies>
 
 	<profiles>
-		<!-- DB·MockMvc 테스트용 (Servlet 6.0, EL 구현체) -->
+		<!-- DB·MockMvc 테스트용 EL 구현체 -->
 		<profile>
 			<id>test</id>
-			<properties>
-				<jakarta.servlet-api.version>6.0.0</jakarta.servlet-api.version>
-			</properties>
 			<dependencies>
 				<dependency>
 					<groupId>org.glassfish.expressly</groupId>
 					<artifactId>expressly</artifactId>
-					<version>5.0.0</version>
+					<version>6.0.0</version>
 					<scope>test</scope>
 				</dependency>
 			</dependencies>
@@ -492,13 +509,14 @@
 				<plugin>
 					<groupId>org.apache.maven.plugins</groupId>
 					<artifactId>maven-compiler-plugin</artifactId>
+					<version>3.16.0</version>
 					<configuration>
 						<release>${java.version}</release>
+						<parameters>true</parameters>
 						<annotationProcessorPaths>
 							<path>
 								<groupId>org.projectlombok</groupId>
 								<artifactId>lombok</artifactId>
-								<version>${lombok.version}</version>
 							</path>
 						</annotationProcessorPaths>
 					</configuration>
@@ -506,6 +524,7 @@
 				<plugin>
 					<groupId>org.apache.maven.plugins</groupId>
 					<artifactId>maven-war-plugin</artifactId>
+					<version>3.5.1</version>
 					<configuration>
 						<failOnMissingWebXml>false</failOnMissingWebXml>
 					</configuration>
@@ -527,6 +546,7 @@
 			<plugin>
 				<groupId>org.apache.maven.plugins</groupId>
 				<artifactId>maven-surefire-plugin</artifactId>
+				<version>3.6.1</version>
 				<configuration>
 					<skipTests>${skipTests}</skipTests>
 					<reportFormat>xml</reportFormat>
@@ -542,6 +562,7 @@
 			<plugin>
 				<groupId>org.apache.maven.plugins</groupId>
 				<artifactId>maven-javadoc-plugin</artifactId>
+				<version>3.12.0</version>
 				<configuration>
 					<doclint>none</doclint>
 				</configuration>

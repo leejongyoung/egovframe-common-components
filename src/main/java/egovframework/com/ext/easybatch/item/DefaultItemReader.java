@@ -18,34 +18,28 @@
  */
 package egovframework.com.ext.easybatch.item;
 
-import java.util.Arrays;
-
 import javax.sql.DataSource;
 
-import org.apache.commons.lang.StringUtils;
-import org.egovframe.rte.bat.core.item.file.mapping.EgovDefaultLineMapper;
-import org.egovframe.rte.bat.core.item.file.mapping.EgovObjectMapper;
-import org.egovframe.rte.bat.core.item.file.transform.EgovDelimitedLineTokenizer;
-import org.egovframe.rte.bat.core.item.file.transform.EgovFixedLengthTokenizer;
-import org.egovframe.rte.bat.core.item.file.transform.EgovLineTokenizer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.batch.core.JobParameters;
-import org.springframework.batch.core.StepExecution;
 import org.springframework.batch.core.annotation.BeforeStep;
-import org.springframework.batch.item.ExecutionContext;
-import org.springframework.batch.item.ItemReader;
-import org.springframework.batch.item.ItemStream;
-import org.springframework.batch.item.ItemStreamException;
-import org.springframework.batch.item.ItemStreamReader;
-import org.springframework.batch.item.NonTransientResourceException;
-import org.springframework.batch.item.ParseException;
-import org.springframework.batch.item.UnexpectedInputException;
-import org.springframework.batch.item.database.JdbcCursorItemReader;
-import org.springframework.batch.item.file.FlatFileItemReader;
-import org.springframework.batch.item.file.transform.Range;
+import org.springframework.batch.core.job.parameters.JobParameters;
+import org.springframework.batch.core.step.StepExecution;
+import org.springframework.batch.infrastructure.item.ExecutionContext;
+import org.springframework.batch.infrastructure.item.ItemStreamException;
+import org.springframework.batch.infrastructure.item.ItemStreamReader;
+import org.springframework.batch.infrastructure.item.database.JdbcCursorItemReader;
+import org.springframework.batch.infrastructure.item.database.JdbcParameterUtils;
+import org.springframework.batch.infrastructure.item.file.FlatFileItemReader;
+import org.springframework.batch.infrastructure.item.file.mapping.BeanWrapperFieldSetMapper;
+import org.springframework.batch.infrastructure.item.file.mapping.DefaultLineMapper;
+import org.springframework.batch.infrastructure.item.file.transform.AbstractLineTokenizer;
+import org.springframework.batch.infrastructure.item.file.transform.DelimitedLineTokenizer;
+import org.springframework.batch.infrastructure.item.file.transform.FixedLengthTokenizer;
+import org.springframework.batch.infrastructure.item.file.transform.Range;
+import org.springframework.batch.infrastructure.item.file.transform.RangeArrayPropertyEditor;
 import org.springframework.core.io.FileSystemResource;
-import org.springframework.core.io.Resource;
+import org.springframework.jdbc.core.ArgumentPreparedStatementSetter;
 import org.springframework.jdbc.core.BeanPropertyRowMapper;
 
 /**
@@ -88,30 +82,17 @@ public class DefaultItemReader<T> implements ItemStreamReader<T> {
 	private static final String FIXED_LENGTH_FILE_TYPE = "fixedLengthFile";
 	private static final String JDBC_DB_TYPE = "jdbcDb";
 
-	// XML 설정 내용을 출력하기 위한 설정
-	boolean printXmlConf = false;
+	private boolean printXmlConf;
+	private ItemStreamReader<T> reader;
+	private String stepName;
+	private String readerResourceType;
+	private Class<T> voType;
 
-	// 실제 동작하는 Reader
-	ItemReader<T> reader;
+	private String resourceName;
+	private String[] fieldNames;
+	private String delimiter;
+	private Range[] ranges;
 
-	// 공통 설정
-	String stepName;
-	JobParameters jobParameters;
-	String readerResourceType;
-
-	// File 입력인 경우 사용되는 설정
-	Resource resource; // 공통
-	String resourceName;
-	String[] fieldNames; // 공통
-	String names;
-	@SuppressWarnings("rawtypes")
-	Class voType; // 공통
-	String delimiter; // delimited 방식인 경우
-	Range[] ranges; // fixedLength 방식인 경우
-	String columns; // (fixedLength 방식인 경우)
-
-	// DB 입력인 경우 사용되는 설정
-	// DB 입력인 경우 사용되는 설정
 	private DataSource dataSource;
 	private String sql;
 	private String[] params;
@@ -121,274 +102,167 @@ public class DefaultItemReader<T> implements ItemStreamReader<T> {
 	}
 
 	@BeforeStep
+	@SuppressWarnings("unchecked")
 	public void beforeStep(StepExecution stepExecution) {
-		this.stepName = stepExecution.getStepName();
-		this.jobParameters = stepExecution.getJobParameters();
+		stepName = stepExecution.getStepName();
+		JobParameters jobParameters = stepExecution.getJobExecution().getJobParameters();
+		printXmlConf = Boolean.parseBoolean(jobParameters.getString(stepName + XML_CONF_FLAG_KEY));
+		readerResourceType = jobParameters.getString(stepName + READER_RESOURCE_TYPE_KEY);
+		String type = jobParameters.getString(stepName + READER_VO_TYPE_KEY);
 
-		String flag = jobParameters.getString(stepName + XML_CONF_FLAG_KEY);
-		if ((flag != null) && "true".equalsIgnoreCase(flag)) {
-			printXmlConf = true;
+		if (DELIMITED_FILE_TYPE.equalsIgnoreCase(readerResourceType)
+			|| FIXED_LENGTH_FILE_TYPE.equalsIgnoreCase(readerResourceType)) {
+			resourceName = jobParameters.getString(stepName + READER_RESOURCE_NAME_KEY);
+			String names = jobParameters.getString(stepName + READER_FIELD_NAMES_KEY);
+			if (resourceName == null || names == null || names.isEmpty() || type == null) {
+				throw new IllegalArgumentException(stepName + "스텝의 Reader 설정에서 resource.name, field.names, vo.type은 필수입니다.");
+			}
+			fieldNames = names.split(",");
+			if (DELIMITED_FILE_TYPE.equalsIgnoreCase(readerResourceType)) {
+				delimiter = jobParameters.getString(stepName + READER_DELIMITER_KEY);
+				if (delimiter == null || delimiter.isEmpty()) {
+					throw new IllegalArgumentException(stepName + READER_DELIMITER_KEY + "=, 처럼 구분자를 입력하세요.");
+				}
+			} else {
+				String columns = jobParameters.getString(stepName + READER_COLUMNS_KEY);
+				if (columns == null) {
+					throw new IllegalArgumentException(stepName + READER_COLUMNS_KEY + "=1-9,10-11 처럼 열 범위를 입력하세요.");
+				}
+				RangeArrayPropertyEditor editor = new RangeArrayPropertyEditor();
+				editor.setAsText(columns);
+				ranges = (Range[])editor.getValue();
+			}
+		} else if (JDBC_DB_TYPE.equalsIgnoreCase(readerResourceType)) {
+			sql = jobParameters.getString(stepName + READER_SQL_KEY);
+			if (sql == null || type == null) {
+				throw new IllegalArgumentException(stepName + "스텝의 Reader 설정에서 sql, vo.type은 필수입니다.");
+			}
+			String arguments = jobParameters.getString(stepName + READER_PARAMS_KEY);
+			params = arguments != null && JdbcParameterUtils.countParameterPlaceholders(sql, null) > 0
+				? arguments.split(",", -1) : null;
+		} else {
+			throw new IllegalArgumentException(stepName + READER_RESOURCE_TYPE_KEY
+				+ "에 입력 리소스 타입을 지정하세요: delimitedFile, fixedLengthFile, jdbcDb");
 		}
 
-		// Input Resource Type에 따라 필요한 설정 값 세팅
-		makeReaderConfigValue();
-	}
-
-	@Override
-	public void close() throws ItemStreamException {
-		if (this.reader instanceof ItemStream) {
-			((ItemStream)this.reader).close();
+		try {
+			voType = (Class<T>)Class.forName(type);
+		} catch (ClassNotFoundException e) {
+			throw new IllegalArgumentException(stepName + "스텝의 Reader VO 클래스를 찾을 수 없습니다: " + type, e);
 		}
 	}
 
 	@Override
 	public void open(ExecutionContext executionContext) throws ItemStreamException {
-		// ItemReader 생성
-		makeItemReader();
-
-		if (this.reader instanceof ItemStream) {
-			((ItemStream)this.reader).open(executionContext);
+		if (JDBC_DB_TYPE.equalsIgnoreCase(readerResourceType)) {
+			JdbcCursorItemReader<T> cursor = new JdbcCursorItemReader<>(dataSource, sql, new BeanPropertyRowMapper<>(voType));
+			if (params != null) {
+				cursor.setPreparedStatementSetter(new ArgumentPreparedStatementSetter(params));
+			}
+			reader = cursor;
+		} else {
+			reader = fileReader();
 		}
+		if (printXmlConf) {
+			LOGGER.info("======= {} READER 설정(XML 버전) =========\n{}================================================",
+				stepName, JDBC_DB_TYPE.equalsIgnoreCase(readerResourceType) ? jdbcXml() : fileXml());
+		}
+		reader.open(executionContext);
+	}
+
+	private FlatFileItemReader<T> fileReader() {
+		AbstractLineTokenizer tokenizer = DELIMITED_FILE_TYPE.equalsIgnoreCase(readerResourceType)
+			? new DelimitedLineTokenizer(delimiter) : new FixedLengthTokenizer(ranges);
+		tokenizer.setNames(fieldNames);
+
+		BeanWrapperFieldSetMapper<T> mapper = new BeanWrapperFieldSetMapper<>();
+		mapper.setTargetType(voType);
+		mapper.setDistanceLimit(0);
+		try {
+			mapper.afterPropertiesSet();
+		} catch (Exception e) {
+			throw new ItemStreamException(stepName + "스텝의 Reader VO 매핑 초기화에 실패하였습니다.", e);
+		}
+
+		DefaultLineMapper<T> lineMapper = new DefaultLineMapper<>();
+		lineMapper.setLineTokenizer(tokenizer);
+		lineMapper.setFieldSetMapper(mapper);
+		lineMapper.afterPropertiesSet();
+		return new FlatFileItemReader<>(new FileSystemResource(resourceName), lineMapper);
+	}
+
+	@Override
+	public T read() throws Exception {
+		return reader.read();
 	}
 
 	@Override
 	public void update(ExecutionContext executionContext) throws ItemStreamException {
-		if (this.reader instanceof ItemStream) {
-			((ItemStream)this.reader).update(executionContext);
-		}
+		reader.update(executionContext);
 	}
 
 	@Override
-	public T read() throws Exception, UnexpectedInputException, ParseException, NonTransientResourceException {
-		return reader.read();
+	public void close() throws ItemStreamException {
+		if (reader != null) {
+			reader.close();
+		}
 	}
 
-	// Input Resource Type 별로 설정 값 세팅
-	private void makeReaderConfigValue() {
-
-		if (jobParameters.getString(stepName + READER_RESOURCE_TYPE_KEY) != null) {
-
-			this.readerResourceType = jobParameters.getString(stepName + READER_RESOURCE_TYPE_KEY);
-
-			if (DELIMITED_FILE_TYPE.equalsIgnoreCase(this.readerResourceType)
-				|| FIXED_LENGTH_FILE_TYPE.equalsIgnoreCase(this.readerResourceType)) {
-
-				// 입력 리소스가 File인 경우 공통 처리 부분
-				this.resourceName = jobParameters.getString(stepName + READER_RESOURCE_NAME_KEY);
-				this.names = jobParameters.getString(stepName + READER_FIELD_NAMES_KEY);
-				String type = jobParameters.getString(stepName + READER_VO_TYPE_KEY);
-
-				if (DELIMITED_FILE_TYPE.equalsIgnoreCase(this.readerResourceType)) {
-					this.delimiter = jobParameters.getString(stepName + READER_DELIMITER_KEY);
-					if (resourceName == null || this.delimiter == null || names == null || type == null) {
-						throw new RuntimeException(
-							stepName + "스텝의 Reader 설정에서 resourceName, delimiter, names, type 은 필수입니다. 다음 처럼 설정하세요.\n"
-								+ stepName + READER_RESOURCE_NAME_KEY + "=./inputs/csvData.csv "
-								+ stepName + READER_DELIMITER_KEY + "=, "
-								+ stepName + READER_FIELD_NAMES_KEY + "=name,age "
-								+ stepName + READER_VO_TYPE_KEY + "=aa.bb.TestVo");
-					}
-				} else if (FIXED_LENGTH_FILE_TYPE.equalsIgnoreCase(this.readerResourceType)) {
-					this.columns = jobParameters.getString(stepName + READER_COLUMNS_KEY);
-					if (resourceName == null || columns == null || names == null || type == null) {
-						throw new RuntimeException(
-							stepName + "스텝의 Reader 설정에서 resourceName, columns, names, type 은 필수입니다. 다음 처럼 설정하세요.\n"
-								+ stepName + READER_RESOURCE_NAME_KEY + "=./inputs/csvData.csv "
-								+ stepName + READER_COLUMNS_KEY + "=1-9,10-11 "
-								+ stepName + READER_FIELD_NAMES_KEY + "=name,age "
-								+ stepName + READER_VO_TYPE_KEY + "=aa.bb.TestVo");
-					}
-
-					String[] columnArray = columns.split(",");
-					ranges = new Range[columnArray.length];
-					for (int idx = 0; idx < columnArray.length; idx++) {
-						ranges[idx] = new Range(Integer.parseInt(columnArray[idx].split("-")[0]),
-							Integer.parseInt(columnArray[idx].split("-")[1]));
-					}
-				}
-
-				this.resource = new FileSystemResource(resourceName);
-				// 2022.11.11 시큐어코딩 처리
-				if (StringUtils.isNotEmpty(names)) {
-					this.fieldNames = names.split(",");
-				}
-
-				try {
-					this.voType = Class.forName(type);
-				} catch (ClassNotFoundException e) {
-					throw new RuntimeException(e);
-				}
-			} else if (JDBC_DB_TYPE.equalsIgnoreCase(this.readerResourceType)) {
-				this.sql = jobParameters.getString(stepName + READER_SQL_KEY);
-				String tempParams = jobParameters.getString(stepName + READER_PARAMS_KEY);
-				String type = jobParameters.getString(stepName + READER_VO_TYPE_KEY);
-
-				if (this.sql == null || type == null) {
-					throw new RuntimeException(stepName + "스텝의 Writer 설정에서 sql, type 는 필수입니다. 다음 처럼 설정하세요.\n"
-						+ stepName + ".writer.sql=select ID, NAME, CREDIT from CUSTOMER " + stepName
-						+ ".writer.params=credit,name " + stepName + READER_VO_TYPE_KEY + "=aa.bb.TestVo");
-				}
-
-				if (tempParams != null) {
-					this.params = tempParams.split(",");
-					LOGGER.debug(Arrays.toString(this.params));
-				}
-
-				try {
-					this.voType = Class.forName(type);
-				} catch (ClassNotFoundException e) {
-					throw new RuntimeException(e);
-				}
-			}
+	private String fileXml() {
+		String tokenizer;
+		String argument;
+		if (DELIMITED_FILE_TYPE.equalsIgnoreCase(readerResourceType)) {
+			tokenizer = DelimitedLineTokenizer.class.getName();
+			argument = "<constructor-arg value=\"" + ItemXml.escape(delimiter) + "\" />";
 		} else {
-			throw new RuntimeException(
-				stepName + READER_RESOURCE_TYPE_KEY + "=delimitedFile'처럼, 입력 리소스 타입을 Job 파라미터로 입력하세요.\n"
-					+ "리소스 타입 종류) delimitedFile, fixedLengthFile, jdbcDb");
+			tokenizer = FixedLengthTokenizer.class.getName();
+			StringBuilder columns = new StringBuilder("<constructor-arg><array>");
+			for (Range range : ranges) {
+				columns.append("<bean class=\"").append(Range.class.getName()).append("\">")
+					.append("<constructor-arg value=\"").append(range.getMin()).append("\" />")
+					.append("<constructor-arg value=\"").append(range.getMax()).append("\" /></bean>");
+			}
+			argument = columns.append("</array></constructor-arg>").toString();
 		}
+		String lineMapper = """
+			<bean class="%s">
+			  <property name="lineTokenizer">
+			    <bean class="%s">
+			      %s
+			      <property name="names">%s</property>
+			    </bean>
+			  </property>
+			  <property name="fieldSetMapper">
+			    <bean class="%s">
+			      <property name="targetType" value="%s" />
+			      <property name="distanceLimit" value="0" />
+			    </bean>
+			  </property>
+			</bean>
+			""".formatted(DefaultLineMapper.class.getName(), tokenizer, argument, ItemXml.stringArray(fieldNames),
+				BeanWrapperFieldSetMapper.class.getName(), voType.getName());
+		return ItemXml.fileBean(stepName + ".reader", FlatFileItemReader.class, resourceName, lineMapper);
 	}
 
-	private EgovDelimitedLineTokenizer makeEgovDelimitedLineTokenizer() {
-		EgovDelimitedLineTokenizer tokenizer = new EgovDelimitedLineTokenizer();
-		tokenizer.setDelimiter(this.delimiter);
-		return tokenizer;
-	}
-
-	private EgovFixedLengthTokenizer makeEgovFixedLengthTokenizer() {
-		EgovFixedLengthTokenizer tokenizer = new EgovFixedLengthTokenizer();
-		tokenizer.setColumns(this.ranges);
-		return tokenizer;
-	}
-
-	@SuppressWarnings("unchecked")
-	private EgovObjectMapper<T> makeEgovObjectMapper() {
-		EgovObjectMapper<T> objectMapper = new EgovObjectMapper<>();
-		objectMapper.setNames(fieldNames);
-		objectMapper.setType(voType);
-		objectMapper.afterPropertiesSet();
-
-		return objectMapper;
-	}
-
-	private EgovDefaultLineMapper<T> makeEgovDefaultLineMapper(EgovLineTokenizer<T> tokenizer,
-		EgovObjectMapper<T> objectMapper) {
-		EgovDefaultLineMapper<T> lineMapper = new EgovDefaultLineMapper<>();
-		lineMapper.setLineTokenizer(tokenizer);
-		lineMapper.setObjectMapper(objectMapper);
-		lineMapper.afterPropertiesSet();
-		return lineMapper;
-	}
-
-	@SuppressWarnings({"rawtypes", "unchecked"})
-	private void makeItemReader() {
-
-		if (DELIMITED_FILE_TYPE.equalsIgnoreCase(this.readerResourceType)
-			|| FIXED_LENGTH_FILE_TYPE.equalsIgnoreCase(this.readerResourceType)) {
-
-			EgovLineTokenizer tokenizer;
-
-			if (DELIMITED_FILE_TYPE.equalsIgnoreCase(this.readerResourceType)) {
-				tokenizer = makeEgovDelimitedLineTokenizer();
-			} else {
-				tokenizer = makeEgovFixedLengthTokenizer();
-			}
-
-			EgovObjectMapper<T> objectMapper = makeEgovObjectMapper();
-			EgovDefaultLineMapper<T> lineMapper = makeEgovDefaultLineMapper(tokenizer, objectMapper);
-
-			this.reader = new FlatFileItemReader<>();
-			((FlatFileItemReader<T>)this.reader).setLineMapper(lineMapper);
-			((FlatFileItemReader<T>)this.reader).setResource(resource);
-
-			try {
-				((FlatFileItemReader<T>)this.reader).afterPropertiesSet();
-			} catch (Exception e) {
-				// 2026.02.28 KISA 취약점 조치
-				LOGGER.error("{} 타입의 FlatFileItemReader 초기화 실패", this.readerResourceType, e);
-				throw new ItemStreamException(
-					this.readerResourceType + " 타입의 File을 read 하기 위한 FlatFileItemReader 생성에 실패 하였습니다.", e);
-			}
-		} else if (JDBC_DB_TYPE.equalsIgnoreCase(this.readerResourceType)) {
-
-			BeanPropertyRowMapper rowMapper = new BeanPropertyRowMapper();
-			rowMapper.setMappedClass(this.voType);
-
-			this.reader = new JdbcCursorItemReader();
-			try {
-				((JdbcCursorItemReader)this.reader).setDataSource(this.dataSource);
-				((JdbcCursorItemReader)this.reader).setRowMapper(rowMapper);
-				((JdbcCursorItemReader)this.reader).setSql(this.sql);
-				((JdbcCursorItemReader)this.reader).afterPropertiesSet();
-			} catch (IllegalArgumentException e) {//KISA 보안약점 조치 (2018-10-29, 윤창원)
-				throw new RuntimeException("Data source 또는 SQL properties가 설정되지 않았습니다.");
-			} catch (Exception e) {
-				throw new RuntimeException(
-					this.readerResourceType + " 타입의 DB을 read 하기 위한 JdbcCursorItemReader 생성에 실패 하였습니다.");
-			}
-		}
-
-		printXmlConfig();
-	}
-
-	private void printXmlConfig() {
-		if (printXmlConf) {
-			if (DELIMITED_FILE_TYPE.equalsIgnoreCase(this.readerResourceType)) {
-				LOGGER.info("======= " + stepName + " READER 설정(XML 버전) =========\n"
-					+ "<bean id=\"" + stepName
-					+ ".reader\" class=\"org.springframework.batch.item.file.FlatFileItemReader\" scope=\"step\">\n"
-					+ "  <property name=\"resource\" value=\"" + this.resourceName + "\" />\n"
-					+ "  <property name=\"lineMapper\">\n"
-					+ "    <bean class=\"org.egovframe.rte.bat.core.item.file.mapping.EgovDefaultLineMapper\">\n"
-					+ "      <property name=\"lineTokenizer\">\n"
-					+ "        <bean class=\"org.egovframe.rte.bat.core.item.file.transform.EgovDelimitedLineTokenizer\">\n"
-					+ "          <property name=\"delimiter\" value=\"" + this.delimiter + "\" />\n"
-					+ "        </bean>\n"
-					+ "      </property>\n"
-					+ "      <property name=\"objectMapper\">\n"
-					+ "        <bean class=\"org.egovframe.rte.bat.core.item.file.mapping.EgovObjectMapper\">\n"
-					+ "          <property name=\"type\" value=\"" + voType.getName() + "\" />\n"
-					+ "          <property name=\"names\" value=\"" + this.names + "\" />\n"
-					+ "        </bean>\n"
-					+ "      </property>\n"
-					+ "    </bean>\n"
-					+ "  </property>\n"
-					+ "</bean>\n"
-					+ "================================================");
-			} else if (FIXED_LENGTH_FILE_TYPE.equalsIgnoreCase(this.readerResourceType)) {
-				LOGGER.info("======= " + stepName + " READER 설정(XML 버전) =========\n"
-					+ "<bean id=\"" + stepName
-					+ ".reader\" class=\"org.springframework.batch.item.file.FlatFileItemReader\" scope=\"step\">\n"
-					+ "  <property name=\"resource\" value=\"" + this.resourceName + "\" />\n"
-					+ "  <property name=\"lineMapper\">\n"
-					+ "    <bean class=\"org.egovframe.rte.bat.core.item.file.mapping.EgovDefaultLineMapper\">\n"
-					+ "      <property name=\"lineTokenizer\">\n"
-					+ "        <bean class=\"org.egovframe.rte.bat.core.item.file.transform.EgovFixedLengthTokenizer\">\n"
-					+ "          <property name=\"columns\" value=\"" + this.columns + "\" />\n"
-					+ "        </bean>\n"
-					+ "      </property>\n"
-					+ "      <property name=\"objectMapper\">\n"
-					+ "        <bean class=\"org.egovframe.rte.bat.core.item.file.mapping.EgovObjectMapper\">\n"
-					+ "          <property name=\"type\" value=\"" + voType.getName() + "\" />\n"
-					+ "          <property name=\"names\" value=\"" + this.names + "\" />\n"
-					+ "        </bean>\n"
-					+ "      </property>\n"
-					+ "    </bean>\n"
-					+ "  </property>\n"
-					+ "</bean>\n"
-					+ "================================================");
-			} else if (JDBC_DB_TYPE.equalsIgnoreCase(this.readerResourceType)) {
-				LOGGER.info("======= " + stepName + " READER 설정(XML 버전) =========\n"
-					+ "<bean id=\"" + stepName
-					+ ".reader\" class=\"org.springframework.batch.item.database.JdbcCursorItemReader\" scope=\"step\">\n"
-					+ "  <property name=\"dataSource\" ref=\"dataSource\" />\n"
-					+ "  <property name=\"sql\" value=\"" + this.sql + "\" />\n"
-					+ "  <property name=\"rowMapper\">\n"
-					+ "    <bean class=\"org.springframework.jdbc.core.BeanPropertyRowMapper\" />\n"
-					+ "      <property name=\"mappedClass\" value=\"" + voType.getName() + "\">\n"
-					+ "  </bean>\n"
-					+ "</property>\n"
-					+ "</bean>\n"
-					+ "================================================");
-			}
-		}
+	private String jdbcXml() {
+		String setter = params == null ? "" : """
+			  <property name="preparedStatementSetter">
+			    <bean class="%s">
+			      <constructor-arg>%s</constructor-arg>
+			    </bean>
+			  </property>
+			""".formatted(ArgumentPreparedStatementSetter.class.getName(), ItemXml.stringArray(params));
+		return """
+			<bean id="%s.reader" class="%s" scope="step">
+			  <constructor-arg ref="dataSource" />
+			  <constructor-arg value="%s" />
+			  <constructor-arg>
+			    <bean class="%s">
+			      <property name="mappedClass" value="%s" />
+			    </bean>
+			  </constructor-arg>
+			%s</bean>
+			""".formatted(ItemXml.escape(stepName), JdbcCursorItemReader.class.getName(), ItemXml.escape(sql),
+				BeanPropertyRowMapper.class.getName(), voType.getName(), setter);
 	}
 }
