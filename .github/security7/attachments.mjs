@@ -69,14 +69,25 @@ export async function checkAttachments(page, base, out, phase) {
   }
   await page.goto(base + faq + 'selectFaqList.do');
   await page.locator('a[onclick*="insertFaqView.do"]').click();
+  await page.waitForURL(base + faq + 'insertFaqView.do', { waitUntil: 'load' });
   await page.locator('#qestnSj').fill(title(phase));
   await page.locator('#qestnCn').fill(`복구 질문 ${phase}`);
   await page.locator('#answerCn').fill(`복구 답변 ${phase}`);
   const upload = files(phase);
   await page.locator('#egovComFileUploader').setInputFiles(upload);
-  page.once('dialog', dialog => dialog.accept());
+  // onchange가 선택 목록을 다 그린 뒤에만 등록하고, 유효성 경고를 확인창으로 처리하지 않습니다.
+  const selected = page.locator('#egovComFileList span');
+  await selected.nth(upload.length - 1).waitFor();
+  assert.deepEqual(await selected.allTextContents(), upload.map(file => file.name));
   const [response] = await Promise.all([
     page.waitForResponse(r => r.url() === base + faq + 'insertFaq.do' && r.request().method() === 'POST'),
+    page.waitForEvent('dialog').then(async dialog => {
+      if (dialog.type() !== 'confirm') {
+        await dialog.dismiss();
+        assert.fail(`FAQ ${phase}: ${dialog.message()}`);
+      }
+      await dialog.accept();
+    }),
     page.locator('input.s_submit').click(),
   ]);
   assert.equal(response.status(), 200, 'FAQ 등록');
