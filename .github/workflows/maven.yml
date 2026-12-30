@@ -81,7 +81,9 @@ jobs:
         name: tests-${{ matrix.java }}-${{ matrix.boot }}
         path: egovframe-common-components/target/tests.txt
         if-no-files-found: error
-    - name: Start the WAR on Tomcat 11 and Java 17
+    - name: Verify the WAR and DB policy reload on Tomcat 11 / JDK ${{ matrix.java }}
+      env:
+        TOMCAT_JDK: ${{ matrix.java }}
       run: |
         stage=$(mktemp -d)
         trap 'rm -rf "$stage"' EXIT
@@ -94,11 +96,14 @@ jobs:
           docker run -d --name common --network host \
             -v "$stage/tls:/tls:ro" \
             -v "$PWD/.github/security7/server.xml:/usr/local/tomcat/conf/server.xml:ro" \
-            -v "$1:/usr/local/tomcat/webapps/$2:ro" tomcat:11.0-jdk17-temurin
+            -v "$1:/usr/local/tomcat/webapps/$2:ro" "tomcat:11.0-jdk${TOMCAT_JDK}-temurin"
           for attempt in {1..60}; do
             code=$(curl --cacert "$stage/tls/server.crt" -s -o page -w '%{http_code}' \
               --max-time 5 https://127.0.0.1:8080/uat/uia/egovLoginUsr.do || true)
             if [[ $code == "$3" ]] && grep -Fq "$4" page; then
+              docker logs common 2>&1 | grep -E 'Server version name:|JVM Version:' | tee "$stage/versions"
+              grep -Eq 'Server version name:[[:space:]]+Apache Tomcat/11[.]' "$stage/versions"
+              grep -Eq "JVM Version:[[:space:]]+${TOMCAT_JDK}[.]" "$stage/versions"
               echo "Login JSP: HTTP $code"
               if [[ $code == 200 ]]; then
                 python3 .github/security7/tomcat.py "$stage/tls/server.crt"
@@ -123,6 +128,8 @@ jobs:
         docker exec -i mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -u"$MYSQL_USER" "$MYSQL_DATABASE"' <<'SQL'
         INSERT INTO COMTNROLEINFO VALUES ('ci-admin', 'CI admin', '/sec/ram/EgovAuthorList[.]do', '', 'url', '0', NOW());
         INSERT INTO COMTNAUTHORROLERELATE VALUES ('ROLE_ADMIN', 'ci-admin', NOW());
+        INSERT INTO COMTNROLEINFO VALUES ('ci-main', 'CI main', '/uat/uia/actionMain[.]do', '', 'url', '0', NOW());
+        INSERT INTO COMTNAUTHORROLERELATE VALUES ('ROLE_ADMIN', 'ci-main', NOW());
         SQL
         start "$stage/ROOT" ROOT 200 'id="loginForm"'
         grep -Fq '/uat/uia/actionLogin.do' page

@@ -1,4 +1,4 @@
-"""CI의 임시 MySQL과 Tomcat에서 두 일반회원의 로그인과 로그아웃을 확인합니다."""
+"""CI의 임시 MySQL과 Tomcat에서 세션 분리와 DB 권한 재적재를 확인합니다."""
 import base64
 import hashlib
 from http.cookiejar import CookieJar
@@ -44,20 +44,23 @@ def csrf(page):
     return field.group(1)
 
 
-def member(name, tls):
+def database(sql):
+    return subprocess.run(['docker', 'exec', '-i', 'mysql', 'sh', '-c',
+                           'MYSQL_PWD="$MYSQL_PASSWORD" mysql -N -B -u"$MYSQL_USER" "$MYSQL_DATABASE"'],
+                          input=sql, stdout=subprocess.PIPE, text=True, check=True).stdout.strip()
+
+
+def member(name, tls, role='ROLE_USER'):
     password = secrets.token_hex(12)
     digest = hashlib.sha256((name + password).encode()).digest()
-    sql = f"""
+    database(f"""
         INSERT INTO COMTNGNRLMBER
             (MBER_ID, PASSWORD, MBER_NM, ZIP, ADRES, AREA_NO, MBER_STTUS, END_TELNO,
              MBTLNUM, MIDDLE_TELNO, ESNTL_ID, LOCK_AT, LOCK_CNT, CHG_PWD_LAST_PNTTM)
         VALUES ('{name}', '{base64.b64encode(digest).decode()}', '{name}', '00000', 'CI',
                 '02', 'P', '0000', '0000', '0000', '{name}', 'N', 0, NOW());
-        INSERT INTO COMTNEMPLYRSCRTYESTBS VALUES ('{name}', 'GNR', 'ROLE_USER');
-    """
-    subprocess.run(['docker', 'exec', '-i', 'mysql', 'sh', '-c',
-                    'MYSQL_PWD="$MYSQL_PASSWORD" mysql -u"$MYSQL_USER" "$MYSQL_DATABASE"'],
-                   input=sql, text=True, check=True)
+        INSERT INTO COMTNEMPLYRSCRTYESTBS VALUES ('{name}', 'GNR', '{role}');
+    """)
     client = build_opener(HTTPSHandler(context=tls), HTTPCookieProcessor(CookieJar()), NoRedirect())
     token = csrf(request(client, LOGIN, 200))
     request(client, '/uat/uia/actionLogin.do', 302, redirect=CONTENT,
@@ -72,6 +75,27 @@ def content(client, name):
     return csrf(page)
 
 
+def check_policy_reload(admin, user):
+    # 사용자 세션은 그대로 두고 관리 화면의 저장 경로를 통해서만 매핑을 변경합니다.
+    path = '/uat/uia/actionMain.do'
+    query = "SELECT COUNT(*) FROM COMTNAUTHORROLERELATE WHERE ROLE_CODE='ci-main' AND AUTHOR_CODE='ROLE_USER'"
+    if database(query) != '0':
+        raise SystemExit('재적재 검증 전 일반회원 권한이 이미 등록됐습니다.')
+    request(user, path, 403)
+    for flag, count, status in [('Y', '1', 200), ('N', '0', 403)]:
+        request(admin, '/sec/ram/EgovAuthorRoleInsert.do', 302,
+                redirect='/sec/ram/EgovAuthorRoleList.do',
+                form={'_csrf': content(admin, 'ciPolicyAdmin'), 'authorCode': 'ROLE_USER',
+                      'roleCodes': 'ci-main', 'regYns': flag})
+        if database(query) != count:
+            raise SystemExit(f'ci-main: DB 권한 매핑 변경 실패 (regYns={flag})')
+        page = request(user, path, status)
+        if status == 200 and 'ciMemberOne(ciMemberOne)' not in page:
+            raise SystemExit('권한 등록 후 기존 회원의 본문이 표시되지 않았습니다.')
+    content(user, 'ciMemberOne')
+    print('DB policy reload: ROLE_USER mapping 0 -> 1 -> 0, same session 403 -> 200 -> 403')
+
+
 def main():
     tls = ssl.create_default_context(cafile=sys.argv[1])
     guest = build_opener(HTTPSHandler(context=tls), NoRedirect())
@@ -80,6 +104,7 @@ def main():
     first = member('ciMemberOne', tls)
     second = member('ciMemberTwo', tls)
     request(first, ADMIN, 403)
+    check_policy_reload(member('ciPolicyAdmin', tls, 'ROLE_ADMIN'), first)
     request(first, LOGOUT, 403, form={})
     request(first, LOGOUT, 302, form={'_csrf': content(first, 'ciMemberOne')}, redirect=LOGIN)
     request(first, ADMIN, 401, accept='application/json')
