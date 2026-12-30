@@ -117,9 +117,10 @@ MySQL 8.0.46, PostgreSQL 17.6, MariaDB 11.4.14 각각 저장소의 DDL·DML로 �
 **복귀본 구분:** 이전 WAR 그대로 복귀하면 [MariaDB에서 권한 등록 후에도 403이 유지된 사례](https://github.com/leejongyoung/egovframe-common-components/actions/runs/52824382822)가 있습니다. 이 브랜치의 CI는 전환 전에는 원래 WAR를 사용하고 복귀 시에만 임시 배포본에 [runtime PR #527](https://github.com/eGovFramework/egovframe-runtime/pull/527)의 Spring 6용 FDL Security를 적용합니다. 원래 WAR나 로컬 Maven 저장소의 5.1.0 배포본은 변경하지 않습니다. 별도 `../rollback-runtime` 사본에서 아래처럼 준비하세요. `ROLLBACK_FDL`을 지정하지 않으면 기존 배포본으로 검사합니다.
 
 ```sh
+git clone --branch fix/security-interleaved-roles https://github.com/leejongyoung/egovframe-runtime.git ../rollback-runtime
 git -C ../rollback-runtime switch --detach 558ebc7f2e4cf68d62e5cbe52cc8954a2da63db4
 fdl=../rollback-runtime/Foundation/org.egovframe.rte.fdl.security
-mvn -B -ntp -f "$fdl/pom.xml" -DfailIfNoTests=true clean package
+mvn -B -ntp -s .github/security7/rollback-settings.xml -f "$fdl/pom.xml" -DfailIfNoTests=true clean package
 export ROLLBACK_FDL="$fdl/target/egovframe-rte-fdl-security-5.1.0.jar"
 ```
 

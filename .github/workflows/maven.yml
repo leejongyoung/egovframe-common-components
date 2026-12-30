@@ -83,8 +83,10 @@ jobs:
       working-directory: previous
       run: mvn -B -ntp -DskipTests package
     - name: Test and package the Spring 6 FDL Security correction
-      working-directory: rollback-runtime/Foundation/org.egovframe.rte.fdl.security
-      run: mvn -B -ntp -DfailIfNoTests=true clean package
+      run: |
+        mvn -B -ntp -s .github/security7/rollback-settings.xml \
+          -f ../rollback-runtime/Foundation/org.egovframe.rte.fdl.security/pom.xml \
+          -DfailIfNoTests=true clean package
     - name: Verify JUnit, Chrome roles and session isolation before and after recovery on ${{ matrix.db }}
       env:
         TOMCAT_JDK: ${{ matrix.java }}

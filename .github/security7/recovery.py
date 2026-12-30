@@ -1,7 +1,7 @@
 """Chrome에서 읽은 메모 ID와 쓰기 중지 후의 DB 대조 결과를 기록합니다."""
 import hashlib
-import os
 import json
+import os
 from pathlib import Path
 import sys
 
