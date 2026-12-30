@@ -6,13 +6,13 @@
 # separate terms of service, privacy policy, and support
 # documentation.
 
-name: Common WAR JUnit and Chrome recovery with Spring 6 FDL correction
+name: Common WAR Chrome and rollback with runtime PR 527
 
 on:
   push:
-    branches: [ "integration/security7-restored-policy" ]
+    branches: [ "test/common-boot4-rollback527" ]
   pull_request:
-    branches: [ "integration/security7-restored-policy" ]
+    branches: [ "test/common-boot4-rollback527" ]
 
 permissions:
   contents: read
@@ -92,7 +92,12 @@ jobs:
         TOMCAT_JDK: ${{ matrix.java }}
         PREVIOUS_WAR: ${{ github.workspace }}/previous/target/egovframe-template-common-components-5.1.0.war
         ROLLBACK_FDL: ${{ github.workspace }}/rollback-runtime/Foundation/org.egovframe.rte.fdl.security/target/egovframe-rte-fdl-security-5.1.0.jar
-      run: bash .github/security7/tomcat.sh '${{ matrix.db }}' '${{ matrix.boot }}'
+      run: |
+        sha256sum "$PREVIOUS_WAR" "$ROLLBACK_FDL" > "$RUNNER_TEMP/rollback.sha256"
+        bash .github/security7/tomcat.sh '${{ matrix.db }}' '${{ matrix.boot }}'
+        sha256sum --check "$RUNNER_TEMP/rollback.sha256"
+        deployed=$(jq -er 'select(.rollback_fdl == "corrected") | .rollback_fdl_sha256' target/ops/recovery.json)
+        printf '%s  %s\n' "$deployed" "$ROLLBACK_FDL" | sha256sum --check
     - uses: actions/upload-artifact@v4
       with:
         name: tests-${{ matrix.java }}-${{ matrix.boot }}-${{ matrix.db }}
