@@ -6,9 +6,11 @@ war="$PWD/target/egovframe-template-common-components-5.1.0.war"
 stage=$(mktemp -d)
 server=
 fixture=
+original=
 cleanup() {
   if [[ -n $server ]]; then docker rm -f "$server" >/dev/null; fi
   if [[ -n $fixture ]]; then docker rm -fv "$fixture" >/dev/null; fi
+  if [[ -n $original ]]; then docker rm -fv "$original" >/dev/null; fi
   rm -rf "$stage"
 }
 trap cleanup EXIT
@@ -32,7 +34,12 @@ start() {
       echo "Login JSP: HTTP $code"
       if [[ $code == 200 ]]; then
         grep -Fq '/uat/uia/actionLogin.do' "$stage/page"
-        python3 .github/security7/tomcat.py "$stage/tls/server.crt" "$url" "${client[@]}"
+        if [[ $5 == candidate ]]; then
+          python3 .github/security7/tomcat.py "$stage/tls/server.crt" "$url" "${client[@]}"
+        fi
+        if [[ -n ${PREVIOUS_WAR:-} ]]; then
+          node .github/security7/browser.mjs "$url" "$db" "$5" "$stage/member.json" "$spki" "${client[@]}"
+        fi
       fi
       docker rm -f "$server" >/dev/null
       server=
@@ -45,8 +52,10 @@ start() {
 }
 
 # JUnit은 루프백 임시 포트로, Tomcat은 같은 네트워크의 DB로 접속합니다.
-port=3306
-case "$1" in
+db=$1
+start_db() {
+  port=3306
+  case "$db" in
   mysql)
     fixture=$(docker run -d -p 127.0.0.1::8080 -p "127.0.0.1::$port" \
       -e MYSQL_RANDOM_ROOT_PASSWORD=yes -e MYSQL_DATABASE=com -e MYSQL_USER=com -e MYSQL_PASSWORD=com01 \
@@ -73,6 +82,10 @@ for attempt in {1..60}; do
   if "${client[@]}" <<< 'SELECT 1' >/dev/null 2>&1; then break; fi
   sleep 2
 done
+  "${client[@]}" <<< 'SELECT 1' >/dev/null
+}
+
+start_db
 "${client[@]}" < "script/ddl/$1/com_DDL_$1.sql"
 "${client[@]}" < "script/dml/$1/com_DML_$1.sql"
 version=$("${client[@]}" <<< 'SELECT VERSION()')
@@ -101,4 +114,74 @@ if [[ $1 != mysql ]]; then
   rm "$props.bak"
 fi
 grep -Fxq "Globals.DbType = $1" "$props"
-start "$stage/ROOT" ROOT 200 'id="loginForm"'
+if [[ -z ${PREVIOUS_WAR:-} ]]; then
+  start "$stage/ROOT" ROOT 200 'id="loginForm"' candidate
+  exit 0
+fi
+
+# 두 WAR는 같은 키와 DB 설정을 사용하고 실행 중인 Tomcat은 한 번에 하나만 둡니다.
+mkdir -p target/ops
+spki=$(openssl x509 -in "$stage/tls/server.crt" -pubkey -noout |
+  openssl pkey -pubin -outform der | openssl dgst -sha256 -binary | openssl base64 -A)
+unzip -q "$PREVIOUS_WAR" -d "$stage/previous"
+test -f "$stage/previous/WEB-INF/lib/spring-core-6.2.19-egov.2.jar"
+old_props="$stage/previous/WEB-INF/classes/egovframework/egovProps"
+cp "$props" "$old_props/"
+cp "$(dirname "$props")/conf/egov-crypto-config.properties" "$old_props/conf/"
+python3 .github/security7/tomcat.py --browser-member "${client[@]}" > "$stage/member.json"
+
+backup() {
+  case "$db" in
+    postgres)
+      docker exec "$fixture" sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" pg_dump -h127.0.0.1 -U com -Fc com'
+      ;;
+    mysql|maria)
+      local tool=mysqldump
+      if [[ $db == maria ]]; then tool=mariadb-dump; fi
+      docker exec "$fixture" sh -c 'MYSQL_PWD="${MYSQL_PASSWORD:-$MARIADB_PASSWORD}" "$1" -h127.0.0.1 -ucom --single-transaction --quick --no-tablespaces --hex-blob --default-character-set=utf8mb4 com' sh "$tool"
+      ;;
+  esac
+}
+
+snapshot() {
+  local schema='DATABASE()'
+  if [[ $db == postgres ]]; then schema="'public'"; fi
+  "${client[@]}" <<< "SELECT table_name FROM information_schema.tables WHERE table_schema=$schema AND table_type='BASE TABLE' ORDER BY table_name;" > "$stage/tables"
+  [[ $(wc -l < "$stage/tables") -eq 183 ]]
+  [[ $("${client[@]}" <<< "SELECT COUNT(*) FROM information_schema.views WHERE table_schema=$schema;") == 1 ]]
+  while read -r table; do
+    [[ $table =~ ^[A-Za-z0-9_]+$ ]] || return 1
+    echo "SELECT '$table', COUNT(*) FROM $table;"
+  done < "$stage/tables" | "${client[@]}" > "$stage/$1.counts"
+  "${client[@]}" <<< 'SELECT * FROM COMTNMEMOTODO ORDER BY TODO_ID;' > "$stage/$1.memo"
+  "${client[@]}" <<< "SELECT COUNT(*) FROM COMTNMEMOTODO WHERE WRTER_ID='ciMemo00000000000000';" > "$stage/$1.total"
+}
+
+start "$stage/previous" ROOT 200 'id="loginForm"' previous
+backup > "$stage/before.dump"
+test -s "$stage/before.dump"
+start "$stage/ROOT" ROOT 200 'id="loginForm"' candidate
+snapshot source
+backup > "$stage/after.dump"
+test -s "$stage/after.dump"
+
+# 빈 컨테이너에 백업만 복원합니다. DDL·DML을 다시 적용하지 않습니다.
+original=$fixture
+original_client=("${client[@]}")
+fixture=
+start_db
+if [[ $db == postgres ]]; then
+  docker exec -i "$fixture" sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" pg_restore -h127.0.0.1 -U com --exit-on-error --single-transaction --no-owner -d com' < "$stage/after.dump"
+else
+  "${client[@]}" < "$stage/after.dump"
+fi
+snapshot restored
+cmp "$stage/source.counts" "$stage/restored.counts"
+cmp "$stage/source.memo" "$stage/restored.memo"
+start "$stage/previous" ROOT 200 'id="loginForm"' restored
+snapshot written
+client=("${original_client[@]}")
+snapshot unchanged
+cmp "$stage/source.counts" "$stage/unchanged.counts"
+cmp "$stage/source.memo" "$stage/unchanged.memo"
+python3 .github/security7/recovery.py "$stage"

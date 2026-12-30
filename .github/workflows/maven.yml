@@ -6,13 +6,13 @@
 # separate terms of service, privacy policy, and support
 # documentation.
 
-name: Common WAR JUnit and Tomcat on three databases
+name: Common WAR JUnit, Chrome and backup recovery
 
 on:
   push:
-    branches: [ "test/common-boot4-db18" ]
+    branches: [ "test/common-boot4-browser-recovery" ]
   pull_request:
-    branches: [ "test/common-boot4-db18" ]
+    branches: [ "test/common-boot4-browser-recovery" ]
 
 permissions:
   contents: read
@@ -42,6 +42,11 @@ jobs:
         ref: 5a5b4615d9e6cfab82220f1897c45287cc986ef3
         path: egovframe-runtime
         persist-credentials: false
+    - uses: actions/checkout@v7
+      with:
+        ref: ee591d2d971d474f2591de7c50c9179f7feb43f4
+        path: previous
+        persist-credentials: false
     - name: Set up JDK ${{ matrix.java }}
       uses: actions/setup-java@v6
       with:
@@ -60,9 +65,19 @@ jobs:
       run: |
         sudo apt-get update
         sudo apt-get install -y --no-install-recommends libreoffice-writer poppler-utils
-    - name: Verify JUnit and Tomcat 11 on ${{ matrix.db }}
+    - name: Prepare Chrome and Korean fonts
+      timeout-minutes: 8
+      run: |
+        google-chrome --version
+        npm install --no-save --no-package-lock --ignore-scripts playwright-core@1.66.1
+        sudo apt-get install -y --no-install-recommends fonts-noto-cjk
+    - name: Package the Spring 6 rollback WAR
+      working-directory: previous
+      run: mvn -B -ntp -DskipTests package
+    - name: Verify JUnit, Tomcat 11, Chrome and backup recovery on ${{ matrix.db }}
       env:
         TOMCAT_JDK: ${{ matrix.java }}
+        PREVIOUS_WAR: ${{ github.workspace }}/previous/target/egovframe-template-common-components-5.1.0.war
       run: bash .github/security7/tomcat.sh '${{ matrix.db }}' '${{ matrix.boot }}'
     - uses: actions/upload-artifact@v4
       with:
@@ -70,6 +85,7 @@ jobs:
         path: |
           egovframe-common-components/target/common-tests.txt
           egovframe-common-components/target/tests.txt
+          egovframe-common-components/target/ops/
         if-no-files-found: error
 
   compare-tests:

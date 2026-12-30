@@ -103,6 +103,14 @@ MySQL 8.0.46, PostgreSQL 17.6, MariaDB 11.4.14 각각 저장소의 DDL·DML로 �
 
 두 번째 인수인 Boot 버전을 생략하면 기존 WAR의 HTTPS 검증만 실행합니다. 별도로 초기화한 로컬 테스트 DB로 JUnit을 실행할 때는 `python3 .github/security7/verify.py 4.2.1 --db postgres --port 5432`처럼 지정하세요. 기본값은 MySQL입니다.
 
+### Chrome 업무와 백업 복귀
+
+이 브랜치의 CI는 앞선 18개 조합마다 Spring 6.2.19-egov.2 이전 WAR → 현재 WAR → 별도 컨테이너에 복원한 DB와 이전 WAR 순으로 기동합니다. Chrome에서 일반회원의 로그인·한글 메모 등록·검색·상세 조회·로그아웃을 진행하고 현재 WAR에서는 프레임 메뉴와 재로그인도 확인합니다.
+
+같은 검사를 실행하려면 Chrome, 한글 글꼴, Node.js 20 이상과 `npm install --no-save --no-package-lock --ignore-scripts playwright-core@1.66.1`이 필요합니다. 별도 사본의 `ee591d2d971d474f2591de7c50c9179f7feb43f4`에서 `mvn -B -ntp -DskipTests package`로 이전 WAR만 준비합니다. 위 실행 예시에서 `PREVIOUS_WAR`에 해당 WAR의 절대 경로를 내보낸 뒤 DB와 Boot 두 인수를 모두 지정하세요.
+
+전환 직전에 Tomcat을 중지하고 논리 백업을 만듭니다. 현재 WAR의 쓰기까지 포함한 두 번째 백업을 새 DB에 복원해 테이블별 행 수와 메모 전체 내용을 대조합니다. 복귀 후에는 기존 두 메모 조회와 새 메모 등록, 원본 불변을 확인합니다. `target/ops`에는 결과와 화면만 남깁니다. 임시 계정 정보·키·백업은 업로드하지 않습니다.
+
 ## 공통컴포넌트 구동 방법
 
 1. 개발환경 Eclipse IDE를 실행함
