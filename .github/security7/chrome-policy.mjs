@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { chromium } from 'playwright-core';
+import { checkAttachments } from './attachments.mjs';
 
 const [base, db, spki, phase, ...commands] = process.argv.slice(2);
 const restored = phase === 'restored';
@@ -119,13 +120,14 @@ try {
   assert.equal((await denied.request().redirectedFrom().response()).status(), 302);
   await first.page.locator('#loginForm').waitFor();
   await checkMember(second, 403);
+  const attachments = await checkAttachments(admin.page, base, out, phase);
   await visit(admin.page, adminList, 200);
   await first.page.screenshot({ path: `${out}/logged-out.png` });
   await second.page.screenshot({ path: `${out}/still-signed-in.png` });
   const logins = [admin, first, second].map(session => session.logins);
   assert.deepEqual(logins, [1, 1, 1]);
   if (errors.length) throw errors[0];
-  const report = { db, phase, chrome: browser.version(), stages, logins, pageErrors: errors.length, afterLogout: {
+  const report = { db, phase, chrome: browser.version(), stages, logins, attachments, pageErrors: errors.length, afterLogout: {
     first: new URL(denied.url()).pathname, second: second.user, admin: new URL(admin.page.url()).pathname,
   } };
   writeFileSync(`${out}/policy.json`, JSON.stringify(report) + '\n');

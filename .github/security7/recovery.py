@@ -70,6 +70,27 @@ for current, restored in zip(policies['candidate']['stages'], policies['restored
     if restored.pop('original') != ['ROLE_ADMIN'] or restored != current:
         raise SystemExit(f"복귀 후 권한 검증 결과 불일치: {current['stage']}")
 
+# Chrome이 받은 파일명·크기·해시를 DB의 저장명과 실제 파일에 연결합니다.
+downloads = policies['restored']['attachments']
+if policies['candidate']['attachments'] != {'candidate': downloads['candidate']}:
+    raise SystemExit('복원 후 기존 FAQ 첨부파일이 달라졌습니다.')
+source = (stage / 'source.files').read_text().splitlines()
+written = (stage / 'written.files').read_text().splitlines()
+if len(source) != 2 or len(written) != 4 or written[:2] != source:
+    raise SystemExit('복귀 후 FAQ 첨부파일 메타데이터가 다릅니다.')
+for name, rows in [('source', source), ('written', written)]:
+    stored = {}
+    for row in rows:
+        title, _, _, _, folder, filename, original, size = row.split('|')
+        key = title.removeprefix('첨부 복구 ')
+        match = [item for item in downloads[key] if item['name'] == original and item['size'] == int(size)]
+        if folder != '/upload/allinone' or filename in stored or len(match) != 1:
+            raise SystemExit(f'{name}: FAQ 파일 메타데이터 불일치: {original}')
+        stored[filename] = match[0]['sha256']
+    actual = {file: sha for sha, file in (line.split() for line in (stage / f'{name}.sha256').read_text().splitlines())}
+    if stored != actual:
+        raise SystemExit(f'{name}: FAQ 저장 파일과 다운로드 결과가 다릅니다.')
+
 previous = Path(os.environ['PREVIOUS_WAR'])
 rollback = Path(os.environ['ROLLBACK_WAR'])
 for path, expected in JSPS.items():
@@ -99,6 +120,8 @@ result = {
     'counts_sha256': hashlib.sha256(rows).hexdigest(),
     'memo_sha256': hashlib.sha256((stage / 'source.memo').read_bytes()).hexdigest(),
     'member_memos': counts,
+    'attachment_counts': {name: len((stage / f'{name}.files').read_text().splitlines()) for name in snapshots},
+    'attachment_metadata_sha256': digest(stage / 'source.files'),
     'ci_main_roles': roles,
     'policy_phases': list(policies),
     'previous_war_sha256': digest(previous),

@@ -79,7 +79,7 @@ egovframe-template-common-components
 | 빌드 | Maven (결과물 `target/egovframe-template-common-components-5.1.0.war`) |
 
 이 포크는 공식 지원 조합이 아닌 전환 검증용입니다. 기존 XML 설정과 외장 Tomcat WAR 배포 방식을 유지합니다.
-JDK, Maven, Python 3, Docker, LibreOffice, `pdftotext`, Google Chrome, 한글 글꼴과 Node.js 20 이상이 필요합니다.
+JDK, Maven, Python 3, Docker, LibreOffice, `pdftotext`, Google Chrome, 한글 글꼴과 Node.js 22.2 이상이 필요합니다.
 이 브랜치에서는 일반 `mvn package`나 기존 Dockerfile 대신 아래 통합 빌드를 사용하세요. 공개 5.1.0과 보안 이행판은 Maven 좌표가 같지만 서로 다른 바이너리입니다. 공통컴포넌트와 나란히 별도의 `egovframe-runtime` 사본을 준비하고, 해당 커밋의 FDL과 WAR를 한 번에 빌드합니다. `mvn install`로 로컬 저장소의 배포본을 덮어쓰지 않습니다.
 
 ```sh
@@ -136,6 +136,8 @@ bash .github/security7/tomcat.sh maria 4.2.1
 백업을 새 DB에 복원한 뒤 이전 WAR에서 권한관리와 로그아웃 분리를 다시 검증합니다. 백업에 포함된 관리자와 두 회원의 계정을 다시 만들지 않고 새 Chrome 환경에서 각각 한 번 로그인합니다. 복원본에 회원 권한을 등록한 동안에도 원본 DB에는 관리자 권한만 남아야 합니다. 권한 해제와 한 회원의 로그아웃까지 마치면 최신 WAR와 복귀한 WAR의 결과를 대조합니다. `target/chrome/restored`에서 복귀 후 화면과 결과를 확인할 수 있습니다. 서버 재시작 전 세션의 승계 여부를 검사하는 절차는 아닙니다.
 
 전환 직전에 Tomcat을 중지하고 논리 백업을 만듭니다. 현재 WAR의 쓰기까지 포함한 두 번째 백업을 새 DB에 복원해 테이블별 행 수와 메모 전체 내용을 대조합니다. 복귀 후에는 기존 두 메모 조회와 새 메모 등록, 원본 불변을 확인합니다. 복원 전후와 복귀 후 쓰기를 마친 시점에 원본과 복원본 모두 `ci-main`에 `ROLE_ADMIN`만 남아야 합니다. `target/ops`에는 결과와 화면만 남깁니다. 임시 비밀번호·키·백업은 업로드하지 않습니다.
+
+같은 관리자 세션으로 FAQ에 한글 이름의 PNG 두 개를 한 번에 올립니다. 1 MiB보다 작은 파일과 큰 파일을 상세 화면에서 내려받아 이름·크기·SHA-256을 비교합니다. Tomcat 종료 후 `/upload/allinone`의 임시 저장소를 DB와 따로 백업해 빈 디렉터리에 복원합니다. 복귀 후 기존 두 파일을 다시 내려받고 새 FAQ에 다른 파일 두 개를 등록합니다. 원본에는 두 개, 복원본에만 네 개가 남아야 합니다. `target/chrome`과 `target/chrome/restored`의 `policy.json`에는 다운로드 결과가, `target/ops/recovery.json`에는 DB와 저장소를 대조한 결과가 남습니다.
 
 ## 공통컴포넌트 구동 방법
 

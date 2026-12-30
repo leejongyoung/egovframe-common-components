@@ -6,13 +6,13 @@
 # separate terms of service, privacy policy, and support
 # documentation.
 
-name: Chrome recovery with packaged JSP 1420 and FDL 527
+name: Chrome FAQ attachment and database recovery
 
 on:
   push:
-    branches: [ "test/common-boot4-packaged-rollback" ]
+    branches: [ "test/common-boot4-attachments" ]
   pull_request:
-    branches: [ "test/common-boot4-packaged-rollback" ]
+    branches: [ "test/common-boot4-attachments" ]
 
 permissions:
   contents: read
@@ -91,7 +91,7 @@ jobs:
         mv ../previous/target/egovframe-template-common-components-5.1.0.war "$RUNNER_TEMP/previous.war"
         mvn -B -ntp -s .github/security7/rollback-settings.xml \
           -f .github/security7/rollback.xml -DfailIfNoTests=true clean package
-    - name: Verify JUnit, Chrome roles and session isolation before and after recovery on ${{ matrix.db }}
+    - name: Verify JUnit, Chrome roles, FAQ uploads and file recovery on ${{ matrix.db }}
       env:
         TOMCAT_JDK: ${{ matrix.java }}
         PREVIOUS_WAR: ${{ runner.temp }}/previous.war

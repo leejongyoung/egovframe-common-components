@@ -18,7 +18,8 @@ cleanup() {
   rm -rf "$stage"
 }
 trap cleanup EXIT
-mkdir -p "$stage/tls" "$stage/src/main"
+store="$stage/uploads"
+mkdir -p "$stage/tls" "$stage/src/main" "$store"
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost \
   -addext 'subjectAltName=IP:127.0.0.1' \
   -keyout "$stage/tls/server.key" -out "$stage/tls/server.crt"
@@ -30,6 +31,7 @@ check_policy() {
 start() {
   server=$(docker run -d --network "$network" \
     -v "$stage/tls:/tls:ro" \
+    -v "$store:/upload/allinone" \
     -v "$PWD/.github/security7/server.xml:/usr/local/tomcat/conf/server.xml:ro" \
     -v "$1:/usr/local/tomcat/webapps/$2:ro" "tomcat:11.0-jdk${TOMCAT_JDK}-temurin")
   for attempt in {1..60}; do
@@ -171,6 +173,15 @@ snapshot() {
     echo "SELECT CONCAT('$table', ' ', COUNT(*)) FROM $table;"
   done < "$stage/tables" | "${client[@]}" > "$stage/$1.counts"
   "${client[@]}" <<< 'SELECT * FROM COMTNMEMOTODO ORDER BY TODO_ID;' > "$stage/$1.memo"
+  "${client[@]}" > "$stage/$1.files" <<'SQL'
+SELECT CONCAT(q.QESTN_SJ, '|', q.FAQ_ID, '|', f.ATCH_FILE_ID, '|', d.FILE_SN, '|',
+              d.FILE_STRE_COURS, '|', d.STRE_FILE_NM, '|', d.ORIGNL_FILE_NM, '|', d.FILE_SIZE)
+FROM COMTNFAQINFO q JOIN COMTNFILE f ON q.ATCH_FILE_ID=f.ATCH_FILE_ID
+JOIN COMTNFILEDETAIL d ON f.ATCH_FILE_ID=d.ATCH_FILE_ID
+WHERE f.USE_AT='Y' AND q.QESTN_SJ IN ('첨부 복구 candidate', '첨부 복구 restored')
+ORDER BY q.QESTN_SJ, d.FILE_SN;
+SQL
+  (cd "$store" && sha256sum FAQ_*) > "$stage/$1.sha256"
   "${client[@]}" <<< "SELECT COUNT(*) FROM COMTNMEMOTODO WHERE WRTER_ID='ciMemo00000000000000';" > "$stage/$1.total"
   # 복원 후에도 관리자 매핑은 유지되고 회원에게 부여했던 권한은 없어야 합니다.
   "${client[@]}" <<< "SELECT AUTHOR_CODE FROM COMTNAUTHORROLERELATE WHERE ROLE_CODE='ci-main';" > "$stage/$1.policy"
@@ -183,6 +194,10 @@ start "$stage/ROOT" ROOT 200 'id="loginForm"' candidate
 snapshot source
 backup > "$stage/after.dump"
 test -s "$stage/after.dump"
+tar -cf "$stage/uploads.tar" -C "$store" .
+store="$stage/recovered-uploads"
+mkdir "$store"
+tar -xf "$stage/uploads.tar" -C "$store"
 
 # 빈 컨테이너에 백업만 복원합니다. DDL·DML을 다시 적용하지 않습니다.
 original=$fixture
@@ -197,11 +212,16 @@ fi
 snapshot restored
 cmp "$stage/source.counts" "$stage/restored.counts"
 cmp "$stage/source.memo" "$stage/restored.memo"
+cmp "$stage/source.files" "$stage/restored.files"
+cmp "$stage/source.sha256" "$stage/restored.sha256"
 prepare_spring6 "$ROLLBACK_WAR" "$stage/restored"
 start "$stage/restored" ROOT 200 'id="loginForm"' restored
 snapshot written
+store="$stage/uploads"
 client=("${original_client[@]}")
 snapshot unchanged
 cmp "$stage/source.counts" "$stage/unchanged.counts"
 cmp "$stage/source.memo" "$stage/unchanged.memo"
+cmp "$stage/source.files" "$stage/unchanged.files"
+cmp "$stage/source.sha256" "$stage/unchanged.sha256"
 python3 .github/security7/recovery.py "$stage"
