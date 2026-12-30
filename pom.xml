@@ -21,26 +21,18 @@
 		<java.version>17</java.version>
 		<project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
 		<project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
-		<spring-boot.version>4.1.4</spring-boot.version>
-		<egovframe.rte.version>5.1.0</egovframe.rte.version>
+		<egovframe.web.version>5.1.0-boot4-SNAPSHOT</egovframe.web.version>
 		<!-- 테스트 기본 생략 (실행: -DskipTests=false, DB 테스트는 -Ptest 추가) -->
 		<skipTests>true</skipTests>
 	</properties>
 
 	<dependencyManagement>
 		<dependencies>
-			<!-- Boot가 관리하지 않는 실행환경·공통컴포넌트 라이브러리만 Web 부모에서 가져옵니다. -->
-			<dependency>
-				<groupId>org.springframework.boot</groupId>
-				<artifactId>spring-boot-dependencies</artifactId>
-				<version>${spring-boot.version}</version>
-				<type>pom</type>
-				<scope>import</scope>
-			</dependency>
+			<!-- 스타터와 같은 Boot 부모를 가져오는 Web 부모에서 의존성 버전을 관리합니다. -->
 			<dependency>
 				<groupId>org.egovframe.web</groupId>
 				<artifactId>egovframe-web-config-parent</artifactId>
-				<version>${egovframe.rte.version}</version>
+				<version>${egovframe.web.version}</version>
 				<type>pom</type>
 				<scope>import</scope>
 			</dependency>
@@ -241,6 +233,7 @@
 		<dependency>
 			<groupId>com.sun.mail</groupId>
 			<artifactId>jakarta.mail</artifactId>
+			<version>2.0.1</version>
 		</dependency>
 
 		<!-- PDF 변환 -->

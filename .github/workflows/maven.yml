@@ -10,9 +10,9 @@ name: Java CI with Maven
 
 on:
   push:
-    branches: [ "build/boot4-common-security7", "fix/boot4-common-restart" ]
+    branches: [ "test/common-security7-role-reload" ]
   pull_request:
-    branches: [ "build/boot4-common-security7" ]
+    branches: [ "test/common-security7-role-reload" ]
 
 permissions:
   contents: read
@@ -38,7 +38,7 @@ jobs:
     - uses: actions/checkout@v7
       with:
         repository: leejongyoung/egovframe-runtime
-        ref: b033e1ff9e2c4bd3bc8d1f30d765c50d9287d3f7
+        ref: 5a5b4615d9e6cfab82220f1897c45287cc986ef3
         path: egovframe-runtime
         persist-credentials: false
     - name: Set up JDK ${{ matrix.java }}
@@ -52,8 +52,10 @@ jobs:
           egovframe-common-components/.github/security7/pom.xml
           egovframe-runtime/pom.xml
           egovframe-runtime/Foundation/org.egovframe.rte.fdl.*/pom.xml
-          egovframe-runtime/Boot/org.egovframe.boot.starter.security/pom.xml
+          egovframe-runtime/Boot/**/pom.xml
+          egovframe-runtime/Parent/*/pom.xml
     - name: Install PDF conversion tools
+      timeout-minutes: 8
       run: |
         sudo apt-get update
         sudo apt-get install -y --no-install-recommends libreoffice-writer poppler-utils
@@ -80,35 +82,15 @@ jobs:
         name: tests-${{ matrix.java }}-${{ matrix.boot }}
         path: egovframe-common-components/target/tests.txt
         if-no-files-found: error
-    - name: Start the WAR on Tomcat 11 and Java 17
+    - name: Verify Tomcat 11 session isolation and DB policy reload on MySQL, PostgreSQL and MariaDB
+      env:
+        TOMCAT_JDK: ${{ matrix.java }}
       run: |
-        start() {
-          docker run -d --name common --network host \
-            -v "$1:/usr/local/tomcat/webapps/$2:ro" tomcat:11.0-jdk17-temurin
-          for attempt in {1..60}; do
-            code=$(curl -s -o page -w '%{http_code}' --max-time 5 http://127.0.0.1:8080/uat/uia/egovLoginUsr.do || true)
-            if [[ $code == "$3" ]] && grep -Fq "$4" page; then
-              echo "Login JSP: HTTP $code"
-              docker rm -f common
-              return 0
-            fi
-            sleep 2
-          done
-          docker logs common
-          return 1
-        }
-        war="$PWD/target/egovframe-template-common-components-5.1.0.war"
-        start "$war" ROOT.war 503 init-crypto-key.sh
-        # 원본 WAR와 저장소 설정은 유지하고 임시 배포본에만 키를 생성합니다.
-        stage=$(mktemp -d)
-        trap 'rm -rf "$stage"' EXIT
-        unzip -q "$war" -d "$stage/ROOT"
-        mkdir -p "$stage/src/main"
-        ln -s "$stage/ROOT/WEB-INF/classes" "$stage/src/main/resources"
-        (cd "$stage" && java -cp 'ROOT/WEB-INF/classes:ROOT/WEB-INF/lib/*' \
-          egovframework.com.cmm.crypto.EgovCryptoKeyInitializer --generate -y >/dev/null)
-        start "$stage/ROOT" ROOT 200 'id="loginForm"'
-        grep -Fq '/uat/uia/actionLogin.do' page
+        for db in mysql postgres maria; do
+          echo "::group::Tomcat 11 / JDK $TOMCAT_JDK / $db"
+          bash .github/security7/tomcat.sh "$db"
+          echo "::endgroup::"
+        done
 
   compare-tests:
     needs: build

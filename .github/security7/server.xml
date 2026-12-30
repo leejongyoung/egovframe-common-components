@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Server port="-1">
+    <Listener className="org.apache.catalina.startup.VersionLoggerListener" logArgs="false"/>
+    <Service name="Catalina">
+        <Connector port="8080" protocol="org.apache.coyote.http11.Http11NioProtocol"
+                   SSLEnabled="true" scheme="https" secure="true">
+            <SSLHostConfig>
+                <Certificate certificateFile="/tls/server.crt" certificateKeyFile="/tls/server.key"/>
+            </SSLHostConfig>
+        </Connector>
+        <Engine name="Catalina" defaultHost="localhost">
+            <Host name="localhost" appBase="webapps" autoDeploy="false"/>
+        </Engine>
+    </Service>
+</Server>
