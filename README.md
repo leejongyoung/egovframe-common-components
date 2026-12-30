@@ -83,13 +83,15 @@ MySQL에 `script/ddl/mysql/com_DDL_mysql.sql`과 `script/dml/mysql/com_DML_mysql
 이 브랜치에서는 일반 `mvn package`나 기존 Dockerfile 대신 아래 통합 빌드를 사용하세요. 공개 5.1.0과 보안 이행판은 Maven 좌표가 같지만 서로 다른 바이너리입니다. 공통컴포넌트와 나란히 별도의 `egovframe-runtime` 사본을 준비하고, 해당 커밋의 FDL과 WAR를 한 번에 빌드합니다. `mvn install`로 로컬 저장소의 배포본을 덮어쓰지 않습니다.
 
 ```sh
-git clone --branch feat/security7-migration https://github.com/leejongyoung/egovframe-runtime.git ../egovframe-runtime
-git -C ../egovframe-runtime switch --detach b033e1ff9e2c4bd3bc8d1f30d765c50d9287d3f7
+git clone --branch integration/security7-starters https://github.com/leejongyoung/egovframe-runtime.git ../egovframe-runtime
+git -C ../egovframe-runtime switch --detach 52cc1a67e6211fd5610e44959f544682be685e98
 python3 .github/security7/verify.py 4.1.4
 python3 .github/security7/verify.py 4.2.1
 ```
 
-JDK 17·21·25 모두 Java 17을 대상으로 컴파일합니다. 각 실행 전에 테스트 DB를 초기화하세요. 검증 도구는 보안 스타터와 FDL 테스트를 별도로 집계하고 WAR에 포함된 FDL JAR를 이번 빌드 산출물과 대조합니다.
+JDK 17·21·25 모두 Java 17을 대상으로 컴파일합니다. 각 실행 전에 테스트 DB를 초기화하세요. 실행환경의 Web·Boot 부모, 스타터 4종과 동시 기동 테스트, FDL, 공통컴포넌트를 함께 빌드합니다. WAR는 보안 스타터를 중복 등록하지 않고 같은 빌드의 FDL JAR만 사용합니다. 포크 CI는 임시 MySQL과 Tomcat 11에서 로그인·권한·CSRF·로그아웃도 확인합니다.
+
+로그인 검증에는 HTTPS가 필요합니다. CI는 실행별 임시 인증서를 신뢰하고 `web.xml`의 `Secure` 세션 쿠키 설정을 그대로 사용합니다.
 
 ## 공통컴포넌트 구동 방법
 

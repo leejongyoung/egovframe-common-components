@@ -10,9 +10,9 @@ name: Java CI with Maven
 
 on:
   push:
-    branches: [ "build/boot4-common-security7" ]
+    branches: [ "integration/security7-war" ]
   pull_request:
-    branches: [ "build/boot4-common-security7" ]
+    branches: [ "integration/security7-war" ]
 
 permissions:
   contents: read
@@ -38,7 +38,7 @@ jobs:
     - uses: actions/checkout@v7
       with:
         repository: leejongyoung/egovframe-runtime
-        ref: b033e1ff9e2c4bd3bc8d1f30d765c50d9287d3f7
+        ref: 52cc1a67e6211fd5610e44959f544682be685e98
         path: egovframe-runtime
         persist-credentials: false
     - name: Set up JDK ${{ matrix.java }}
@@ -52,7 +52,8 @@ jobs:
           egovframe-common-components/.github/security7/pom.xml
           egovframe-runtime/pom.xml
           egovframe-runtime/Foundation/org.egovframe.rte.fdl.*/pom.xml
-          egovframe-runtime/Boot/org.egovframe.boot.starter.security/pom.xml
+          egovframe-runtime/Boot/**/pom.xml
+          egovframe-runtime/Parent/*/pom.xml
     - name: Install PDF conversion tools
       run: |
         sudo apt-get update
@@ -82,31 +83,47 @@ jobs:
         if-no-files-found: error
     - name: Start the WAR on Tomcat 11 and Java 17
       run: |
+        stage=$(mktemp -d)
+        trap 'rm -rf "$stage"' EXIT
+        # Secure 세션 쿠키를 유지하도록 이번 실행에서만 신뢰하는 인증서를 사용합니다.
+        mkdir "$stage/tls"
+        openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost \
+          -addext 'subjectAltName=IP:127.0.0.1' \
+          -keyout "$stage/tls/server.key" -out "$stage/tls/server.crt"
         start() {
           docker run -d --name common --network host \
+            -v "$stage/tls:/tls:ro" \
+            -v "$PWD/.github/security7/server.xml:/usr/local/tomcat/conf/server.xml:ro" \
             -v "$1:/usr/local/tomcat/webapps/$2:ro" tomcat:11.0-jdk17-temurin
           for attempt in {1..60}; do
-            code=$(curl -s -o page -w '%{http_code}' --max-time 5 http://127.0.0.1:8080/uat/uia/egovLoginUsr.do || true)
+            code=$(curl --cacert "$stage/tls/server.crt" -s -o page -w '%{http_code}' \
+              --max-time 5 https://127.0.0.1:8080/uat/uia/egovLoginUsr.do || true)
             if [[ $code == "$3" ]] && grep -Fq "$4" page; then
               echo "Login JSP: HTTP $code"
+              if [[ $code == 200 ]]; then
+                python3 .github/security7/tomcat.py "$stage/tls/server.crt"
+              fi
               docker rm -f common
               return 0
             fi
             sleep 2
           done
-          docker logs common
+          docker logs common 2>&1 | grep -E 'SEVERE|Caused by:' | cut -c1-200
           return 1
         }
         war="$PWD/target/egovframe-template-common-components-5.1.0.war"
         start "$war" ROOT.war 503 init-crypto-key.sh
         # 원본 WAR와 저장소 설정은 유지하고 임시 배포본에만 키를 생성합니다.
-        stage=$(mktemp -d)
-        trap 'rm -rf "$stage"' EXIT
         unzip -q "$war" -d "$stage/ROOT"
         mkdir -p "$stage/src/main"
         ln -s "$stage/ROOT/WEB-INF/classes" "$stage/src/main/resources"
         (cd "$stage" && java -cp 'ROOT/WEB-INF/classes:ROOT/WEB-INF/lib/*' \
           egovframework.com.cmm.crypto.EgovCryptoKeyInitializer --generate -y >/dev/null)
+        # 기본 전체 URL 규칙보다 먼저 FDL에서 관리자 전용 경로를 검사합니다.
+        docker exec -i mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -u"$MYSQL_USER" "$MYSQL_DATABASE"' <<'SQL'
+        INSERT INTO COMTNROLEINFO VALUES ('ci-admin', 'CI admin', '/sec/ram/EgovAuthorList[.]do', '', 'url', '0', NOW());
+        INSERT INTO COMTNAUTHORROLERELATE VALUES ('ROLE_ADMIN', 'ci-admin', NOW());
+        SQL
         start "$stage/ROOT" ROOT 200 'id="loginForm"'
         grep -Fq '/uat/uia/actionLogin.do' page
 

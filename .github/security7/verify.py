@@ -1,14 +1,18 @@
 """보안 이행판과 소비 WAR를 한 Maven 리액터에서 빌드하고 테스트 및 배포본을 대조합니다."""
 import argparse
+import os
 from pathlib import Path
 import subprocess
+import sys
+import tempfile
 import xml.etree.ElementTree as ET
 from zipfile import ZipFile
 
 HERE = Path(__file__).resolve().parent
 COMMON = HERE.parents[1]
 RUNTIME = COMMON.parent / 'egovframe-runtime'
-STARTER = RUNTIME / 'Boot/org.egovframe.boot.starter.security'
+sys.path.insert(0, str(RUNTIME))
+from Boot.verify import baseline
 FDL = RUNTIME / 'Foundation/org.egovframe.rte.fdl.security'
 STRING = RUNTIME / 'Foundation/org.egovframe.rte.fdl.string'
 LOGGING = RUNTIME / 'Foundation/org.egovframe.rte.fdl.logging'
@@ -38,9 +42,14 @@ def verify_war(boot, framework, security, batch):
     with ZipFile(next((COMMON / 'target').glob('*.war'))) as war:
         libs = {Path(name).name for name in war.namelist() if name.startswith('WEB-INF/lib/')}
         for artifact, version in [('spring-boot', boot), ('spring-webmvc', framework),
-                                  ('spring-security-core', security), ('spring-batch-core', batch)]:
+                                  ('spring-security-core', security), ('spring-security-access', security),
+                                  ('spring-batch-core', batch), ('jackson-databind', '3.1.9')]:
             if f'{artifact}-{version}.jar' not in libs:
                 raise SystemExit(f'WAR 의존성 불일치: {artifact} {version}')
+        if any(lib.startswith('egovframe-boot-starter-security-') for lib in libs):
+            raise SystemExit('FDL 기반 WAR에 보안 스타터가 중복 등록됐습니다.')
+        if 'WEB-INF/classes/egovframework/com/cmm/config/CommonSecurityConfiguration.class' in war.namelist():
+            raise SystemExit('기존 FDL용 호환 설정이 남았습니다.')
         if war.read(f'WEB-INF/lib/{jar.name}') != jar.read_bytes():
             raise SystemExit('WAR의 FDL Security가 리액터 빌드 결과와 다릅니다.')
         for name in war.namelist():
@@ -55,9 +64,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('boot', choices=VERSIONS)
     boot = parser.parse_args().boot
+    with tempfile.TemporaryDirectory() as work:
+        # Maven 부모와 Cloud·AI 등 동반 버전은 실행환경의 스타터 검증기와 함께 선택합니다.
+        starters = baseline(Path(work)) if boot == '4.1.4' else RUNTIME / 'Boot'
+        verify(boot, starters)
+
+
+def verify(boot, starters):
     framework, security, junit, micrometer, tracing, batch = VERSIONS[boot]
     versions = {
-        'spring-boot': boot, 'spring.boot': boot, 'spring.framework': framework,
+        'spring.boot': boot, 'spring.framework': framework,
         'spring.security': security, 'spring.integration': security, 'spring.batch': batch,
         'junit': junit, 'micrometer': micrometer, 'micrometer.egov': micrometer,
         'micrometer.tracing': tracing, 'micrometer.tracing.egov': tracing,
@@ -65,6 +81,7 @@ def main():
         'jakarta.servlet': '6.1.0', 'jakarta.annotation': '3.0.0',
     }
     subprocess.run(['mvn', '-B', '-ntp', '-f', str(HERE / 'pom.xml'),
+                    f'-Dstarter.reactor={os.path.relpath(starters, HERE)}',
                     *(f'-D{k}.version={v}' for k, v in versions.items()),
                     '-Ptest', '-DskipTests=false', '-DfailIfNoTests=true', 'clean', 'verify'], check=True)
     verify_war(boot, framework, security, batch)
@@ -74,12 +91,17 @@ def main():
     if security_tests < 38 or len(cases) - security_tests < 1306:
         raise SystemExit(f'공통컴포넌트 테스트 누락: 전체 {len(cases)}건 중 보안 {security_tests}건')
     print(f'Common security: {security_tests} passed (included in WAR tests)')
-    for module, minimum in [(FDL, 47), (STARTER, 4), (STRING, 189), (LOGGING, 40)]:
+    modules = [(FDL, 47), (STRING, 189), (LOGGING, 40), (starters / 'starter-tests', 2)]
+    for name, count in [('access', 3), ('crypto', 2), ('logging', 18), ('security', 8)]:
+        modules.append((starters / f'org.egovframe.boot.starter.{name}', count))
+    for module, minimum in modules:
         for path in (module / 'target/classes').rglob('*.class'):
             with path.open('rb') as stream:
                 if int.from_bytes(stream.read(8)[6:], 'big') != 61:
                     raise SystemExit(f'Java 17 바이트코드가 아닙니다: {path}')
         cases.extend(test_ids(module, minimum))
+    if len(cases) != len(set(cases)):
+        raise SystemExit('중복된 테스트 ID가 있습니다.')
     (COMMON / 'target/tests.txt').write_text(''.join(t + '\n' for t in sorted(cases)), encoding='utf-8')
 
 
