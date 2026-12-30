@@ -10,7 +10,7 @@ name: Java CI with Maven
 
 on:
   push:
-    branches: [ "build/boot4-common-security7" ]
+    branches: [ "build/boot4-common-security7", "fix/boot4-common-restart" ]
   pull_request:
     branches: [ "build/boot4-common-security7" ]
 

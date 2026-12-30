@@ -24,6 +24,7 @@ final class ItemXml {
 	static String fileBean(String id, Class<?> itemType, String path, String strategy) {
 		return """
 			<bean id="%s" class="%s" scope="step">
+			  <constructor-arg value="%1$s" />
 			  <constructor-arg>
 			    <bean class="%s">
 			      <constructor-arg type="java.lang.String" value="%s" />

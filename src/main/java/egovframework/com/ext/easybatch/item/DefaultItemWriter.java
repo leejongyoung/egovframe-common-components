@@ -175,7 +175,7 @@ public class DefaultItemWriter<T> implements ItemStreamWriter<T> {
 		}
 		if (printXmlConf) {
 			LOGGER.info("======= {} WRITER 설정(XML 버전) =========\n{}================================================",
-				stepName, JDBC_DB_TYPE.equalsIgnoreCase(writerResourceType) ? jdbcXml() : fileXml());
+				stepName, xml());
 		}
 		if (writer instanceof ItemStream stream) {
 			stream.open(executionContext);
@@ -194,7 +194,8 @@ public class DefaultItemWriter<T> implements ItemStreamWriter<T> {
 			aggregator = fixed;
 		}
 		aggregator.setFieldExtractor(new BeanWrapperFieldExtractor<>(fieldNames));
-		FlatFileItemWriter<T> file = new FlatFileItemWriter<>(new FileSystemResource(resourceName), aggregator);
+		FlatFileItemWriter<T> file = new RestartableStreams.FileWriter<>(stepName + ".writer",
+			new FileSystemResource(resourceName), aggregator);
 		try {
 			file.afterPropertiesSet();
 		} catch (Exception e) {
@@ -241,6 +242,10 @@ public class DefaultItemWriter<T> implements ItemStreamWriter<T> {
 		}
 	}
 
+	String xml() {
+		return JDBC_DB_TYPE.equalsIgnoreCase(writerResourceType) ? jdbcXml() : fileXml();
+	}
+
 	private String fileXml() {
 		String aggregator;
 		String settings;
@@ -262,7 +267,7 @@ public class DefaultItemWriter<T> implements ItemStreamWriter<T> {
 			  </property>
 			</bean>
 			""".formatted(aggregator, settings, BeanWrapperFieldExtractor.class.getName(), ItemXml.stringArray(fieldNames));
-		return ItemXml.fileBean(stepName + ".writer", FlatFileItemWriter.class, resourceName, lineAggregator);
+		return ItemXml.fileBean(stepName + ".writer", RestartableStreams.FileWriter.class, resourceName, lineAggregator);
 	}
 
 	private String jdbcXml() {

@@ -155,7 +155,8 @@ public class DefaultItemReader<T> implements ItemStreamReader<T> {
 	@Override
 	public void open(ExecutionContext executionContext) throws ItemStreamException {
 		if (JDBC_DB_TYPE.equalsIgnoreCase(readerResourceType)) {
-			JdbcCursorItemReader<T> cursor = new JdbcCursorItemReader<>(dataSource, sql, new BeanPropertyRowMapper<>(voType));
+			JdbcCursorItemReader<T> cursor = new RestartableStreams.CursorReader<>(stepName + ".reader",
+				dataSource, sql, new BeanPropertyRowMapper<>(voType));
 			if (params != null) {
 				cursor.setPreparedStatementSetter(new ArgumentPreparedStatementSetter(params));
 			}
@@ -165,7 +166,7 @@ public class DefaultItemReader<T> implements ItemStreamReader<T> {
 		}
 		if (printXmlConf) {
 			LOGGER.info("======= {} READER 설정(XML 버전) =========\n{}================================================",
-				stepName, JDBC_DB_TYPE.equalsIgnoreCase(readerResourceType) ? jdbcXml() : fileXml());
+				stepName, xml());
 		}
 		reader.open(executionContext);
 	}
@@ -188,7 +189,7 @@ public class DefaultItemReader<T> implements ItemStreamReader<T> {
 		lineMapper.setLineTokenizer(tokenizer);
 		lineMapper.setFieldSetMapper(mapper);
 		lineMapper.afterPropertiesSet();
-		return new FlatFileItemReader<>(new FileSystemResource(resourceName), lineMapper);
+		return new RestartableStreams.FileReader<>(stepName + ".reader", new FileSystemResource(resourceName), lineMapper);
 	}
 
 	@Override
@@ -206,6 +207,10 @@ public class DefaultItemReader<T> implements ItemStreamReader<T> {
 		if (reader != null) {
 			reader.close();
 		}
+	}
+
+	String xml() {
+		return JDBC_DB_TYPE.equalsIgnoreCase(readerResourceType) ? jdbcXml() : fileXml();
 	}
 
 	private String fileXml() {
@@ -241,7 +246,7 @@ public class DefaultItemReader<T> implements ItemStreamReader<T> {
 			</bean>
 			""".formatted(DefaultLineMapper.class.getName(), tokenizer, argument, ItemXml.stringArray(fieldNames),
 				BeanWrapperFieldSetMapper.class.getName(), voType.getName());
-		return ItemXml.fileBean(stepName + ".reader", FlatFileItemReader.class, resourceName, lineMapper);
+		return ItemXml.fileBean(stepName + ".reader", RestartableStreams.FileReader.class, resourceName, lineMapper);
 	}
 
 	private String jdbcXml() {
@@ -253,16 +258,17 @@ public class DefaultItemReader<T> implements ItemStreamReader<T> {
 			  </property>
 			""".formatted(ArgumentPreparedStatementSetter.class.getName(), ItemXml.stringArray(params));
 		return """
-			<bean id="%s.reader" class="%s" scope="step">
+			<bean id="%1$s.reader" class="%2$s" scope="step">
+			  <constructor-arg value="%1$s.reader" />
 			  <constructor-arg ref="dataSource" />
-			  <constructor-arg value="%s" />
+			  <constructor-arg value="%3$s" />
 			  <constructor-arg>
-			    <bean class="%s">
-			      <property name="mappedClass" value="%s" />
+			    <bean class="%4$s">
+			      <property name="mappedClass" value="%5$s" />
 			    </bean>
 			  </constructor-arg>
-			%s</bean>
-			""".formatted(ItemXml.escape(stepName), JdbcCursorItemReader.class.getName(), ItemXml.escape(sql),
+			%6$s</bean>
+			""".formatted(ItemXml.escape(stepName), RestartableStreams.CursorReader.class.getName(), ItemXml.escape(sql),
 				BeanPropertyRowMapper.class.getName(), voType.getName(), setter);
 	}
 }
