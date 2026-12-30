@@ -84,7 +84,7 @@ MySQL에 `script/ddl/mysql/com_DDL_mysql.sql`과 `script/dml/mysql/com_DML_mysql
 
 ```sh
 git clone --branch integration/security7-starters https://github.com/leejongyoung/egovframe-runtime.git ../egovframe-runtime
-git -C ../egovframe-runtime switch --detach 52cc1a67e6211fd5610e44959f544682be685e98
+git -C ../egovframe-runtime switch --detach 5a5b4615d9e6cfab82220f1897c45287cc986ef3
 python3 .github/security7/verify.py 4.1.4
 python3 .github/security7/verify.py 4.2.1
 ```

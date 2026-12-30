@@ -91,8 +91,8 @@ def verify(boot, starters):
     if security_tests < 38 or len(cases) - security_tests < 1306:
         raise SystemExit(f'공통컴포넌트 테스트 누락: 전체 {len(cases)}건 중 보안 {security_tests}건')
     print(f'Common security: {security_tests} passed (included in WAR tests)')
-    modules = [(FDL, 47), (STRING, 189), (LOGGING, 40), (starters / 'starter-tests', 2)]
-    for name, count in [('access', 3), ('crypto', 2), ('logging', 18), ('security', 8)]:
+    modules = [(FDL, 48), (STRING, 189), (LOGGING, 40), (starters / 'starter-tests', 2)]
+    for name, count in [('access', 3), ('crypto', 2), ('logging', 18), ('security', 9)]:
         modules.append((starters / f'org.egovframe.boot.starter.{name}', count))
     for module, minimum in modules:
         for path in (module / 'target/classes').rglob('*.class'):

@@ -38,7 +38,7 @@ jobs:
     - uses: actions/checkout@v7
       with:
         repository: leejongyoung/egovframe-runtime
-        ref: 52cc1a67e6211fd5610e44959f544682be685e98
+        ref: 5a5b4615d9e6cfab82220f1897c45287cc986ef3
         path: egovframe-runtime
         persist-credentials: false
     - name: Set up JDK ${{ matrix.java }}
