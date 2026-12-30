@@ -61,7 +61,7 @@ jobs:
           egovframe-runtime/Boot/**/pom.xml
           egovframe-runtime/Parent/*/pom.xml
     - name: Install PDF conversion tools
-      timeout-minutes: 8
+      timeout-minutes: 15
       run: |
         sudo apt-get update
         sudo apt-get install -y --no-install-recommends libreoffice-writer poppler-utils

@@ -112,12 +112,15 @@ try {
   await page.locator(logout).click();
   await page.locator('#loginForm').waitFor();
   if (phase === 'candidate') await checkFrames();
-  // 이전판의 단독 로그인 JSP는 없는 상단 프레임을 참조합니다(공식 #1419).
-  for (const error of errors) {
-    if (phase === 'candidate' || !error.stack?.includes('egovLoginUsr.do') ||
-        !error.message.includes("reading 'location'")) throw error;
-  }
-  const report = { db, phase, chrome: browser.version(), records, legacyLoginErrors: errors.length };
+  // 고정한 이전판은 로그인과 로그인 직후의 본문 양쪽에서 #1419를 재현합니다.
+  const legacyPages = errors.map(error => {
+    const path = error.stack?.match(/\/(uat\/uia\/egovLoginUsr|EgovContent)\.do:\d+:\d+/)?.[1];
+    if (!path || !error.message.includes("reading 'location'")) throw error;
+    return path;
+  });
+  if (phase === 'candidate') assert.deepEqual(legacyPages, []);
+  else assert.deepEqual([...new Set(legacyPages)].sort(), ['EgovContent', 'uat/uia/egovLoginUsr']);
+  const report = { db, phase, chrome: browser.version(), records, legacyLoginErrors: errors.length, legacyPages };
   writeFileSync(`target/ops/${phase}.json`, JSON.stringify(report) + '\n');
   console.log('Chrome:', JSON.stringify(report));
 } finally {
