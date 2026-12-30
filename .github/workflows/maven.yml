@@ -6,13 +6,13 @@
 # separate terms of service, privacy policy, and support
 # documentation.
 
-name: Java CI with Maven
+name: Common WAR JUnit and Tomcat on three databases
 
 on:
   push:
-    branches: [ "integration/security7-junit-databases" ]
+    branches: [ "test/common-boot4-db18" ]
   pull_request:
-    branches: [ "integration/security7-junit-databases" ]
+    branches: [ "test/common-boot4-db18" ]
 
 permissions:
   contents: read
