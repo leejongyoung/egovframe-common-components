@@ -6,7 +6,7 @@ import { checkAttachments } from './attachments.mjs';
 
 const [base, db, spki, phase, ...commands] = process.argv.slice(2);
 const restored = phase === 'restored';
-assert.ok(restored || phase === 'candidate');
+assert.ok(['candidate', 'edited', 'restored'].includes(phase));
 const split = commands.indexOf('--source');
 assert.equal(split > 0, restored);
 const active = restored ? commands.slice(0, split) : commands;
@@ -18,7 +18,7 @@ const main = '/uat/uia/actionMain.do';
 const adminList = '/sec/ram/EgovAuthorList.do';
 const roleList = '/sec/ram/EgovAuthorRoleList.do';
 const logout = 'a[onclick*="egovUnitContentLogoutForm"]';
-const out = restored ? 'target/chrome/restored' : 'target/chrome';
+const out = phase === 'candidate' ? 'target/chrome' : `target/chrome/${phase}`;
 mkdirSync(out, { recursive: true });
 const browser = await chromium.launch({ channel: 'chrome', args: [`--ignore-certificate-errors-spki-list=${spki}`] });
 const errors = [];
@@ -94,7 +94,7 @@ async function checkMember(member, status) {
   return { access, admin };
 }
 
-try {
+async function verifyPolicy() {
   const [admin, first, second] = await Promise.all(accounts.map(signIn));
   await visit(admin.page, adminList, 200);
   await admin.page.locator('tr').filter({ has: admin.page.getByText('ROLE_USER', { exact: true }) })
@@ -130,6 +130,21 @@ try {
   const report = { db, phase, chrome: browser.version(), stages, logins, attachments, pageErrors: errors.length, afterLogout: {
     first: new URL(denied.url()).pathname, second: second.user, admin: new URL(admin.page.url()).pathname,
   } };
+  return report;
+}
+
+try {
+  let report;
+  if (phase === 'edited') {
+    const admin = await signIn(accounts[0]);
+    const attachments = await checkAttachments(admin.page, base, out, phase);
+    await visit(admin.page, adminList, 200);
+    assert.equal(admin.logins, 1);
+    if (errors.length) throw errors[0];
+    report = { db, phase, chrome: browser.version(), attachments, pageErrors: errors.length };
+  } else {
+    report = await verifyPolicy();
+  }
   writeFileSync(`${out}/policy.json`, JSON.stringify(report) + '\n');
   console.log('Chrome policy:', JSON.stringify(report));
 } finally {

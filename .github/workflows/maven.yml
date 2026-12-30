@@ -6,13 +6,13 @@
 # separate terms of service, privacy policy, and support
 # documentation.
 
-name: Chrome FAQ attachment and database recovery
+name: Chrome FAQ attachment recovery after editing and deletion
 
 on:
   push:
-    branches: [ "test/common-boot4-attachments" ]
+    branches: [ "test/common-boot4-faq-lifecycle" ]
   pull_request:
-    branches: [ "test/common-boot4-attachments" ]
+    branches: [ "test/common-boot4-faq-lifecycle" ]
 
 permissions:
   contents: read
@@ -91,7 +91,7 @@ jobs:
         mv ../previous/target/egovframe-template-common-components-5.1.0.war "$RUNNER_TEMP/previous.war"
         mvn -B -ntp -s .github/security7/rollback-settings.xml \
           -f .github/security7/rollback.xml -DfailIfNoTests=true clean package
-    - name: Verify JUnit, Chrome roles, FAQ uploads and file recovery on ${{ matrix.db }}
+    - name: Verify JUnit, Chrome roles and both FAQ recovery points on ${{ matrix.db }}
       env:
         TOMCAT_JDK: ${{ matrix.java }}
         PREVIOUS_WAR: ${{ runner.temp }}/previous.war

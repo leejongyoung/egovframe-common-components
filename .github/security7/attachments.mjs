@@ -37,15 +37,18 @@ function files(key) {
   ];
 }
 
-async function detail(page, base, out, key, expected) {
+const revised = { name: '수정본-candidate.png', mimeType: 'image/png', buffer: png(64, 48, [70, 40, 180]) };
+const updatedAnswer = '첨부 변경을 반영한 답변';
+
+async function detail(page, base, out, key, expected, checkpoint, answer = `복구 답변 ${key}`) {
   await page.goto(base + faq + 'selectFaqList.do');
   await page.locator('input[name=searchWrd]').fill(title(key));
   await page.locator('input.s_btn').click();
   await page.getByRole('link', { name: title(key), exact: true }).click();
-  await page.getByText(`복구 답변 ${key}`, { exact: true }).waitFor();
+  await page.getByText(answer, { exact: true }).waitFor();
   const links = page.locator('#egov_file_view_table a');
   assert.equal(await links.count(), expected.length);
-  await page.screenshot({ path: `${out}/faq-${key}.png`, fullPage: true });
+  await page.screenshot({ path: `${out}/faq-${checkpoint}.png`, fullPage: true });
   const results = [];
   for (const { name, buffer } of expected) {
     const link = links.filter({ hasText: name });
@@ -62,10 +65,57 @@ async function detail(page, base, out, key, expected) {
   return results;
 }
 
+async function uploadFiles(page, base, action, upload) {
+  await page.locator('#egovComFileUploader').setInputFiles(upload);
+  // onchange가 선택 목록을 다 그린 뒤에만 등록하고, 유효성 경고를 확인창으로 처리하지 않습니다.
+  const selected = page.locator('#egovComFileList span');
+  await selected.nth(upload.length - 1).waitFor();
+  assert.deepEqual(await selected.allTextContents(), upload.map(file => file.name));
+  const [response] = await Promise.all([
+    page.waitForResponse(r => r.url() === base + faq + action && r.request().method() === 'POST'),
+    page.waitForEvent('dialog').then(async dialog => {
+      if (dialog.type() !== 'confirm') {
+        await dialog.dismiss();
+        assert.fail(`FAQ ${action}: ${dialog.message()}`);
+      }
+      await dialog.accept();
+    }),
+    page.locator('input.s_submit').click(),
+  ]);
+  assert.equal(response.status(), 200, action);
+  assert.match(response.request().headers()['content-type'], /^multipart\/form-data;/);
+  await page.locator('form[name=faqForm] input[name=searchWrd]').waitFor();
+}
+
+async function edit(page, base, count) {
+  await page.locator('form[name=faqForm] input.s_submit').click();
+  await page.waitForURL(base + faq + 'updateFaqView.do', { waitUntil: 'load' });
+  assert.equal(await page.locator('#qestnSj').inputValue(), title('candidate'));
+  assert.equal(await page.locator('#egov_file_view_table img').count(), count);
+}
+
 export async function checkAttachments(page, base, out, phase) {
   const downloads = {};
+  const original = files('candidate');
+  const updated = [...original, revised];
+  const remaining = updated.slice(1);
+  if (phase === 'edited') {
+    // 첫 복원본에서 신규 첨부까지 내려받은 뒤 기존 소형 파일만 삭제합니다.
+    downloads.updated = await detail(page, base, out, 'candidate', updated, 'reopened', updatedAnswer);
+    await edit(page, base, updated.length);
+    const row = page.locator('#egov_file_view_table tr').filter({ hasText: original[0].name });
+    const [deleted] = await Promise.all([
+      page.waitForResponse(r => r.url() === base + '/cmm/fms/deleteFileInfs.do' && r.request().method() === 'POST'),
+      row.locator('img').click(),
+    ]);
+    assert.equal(deleted.status(), 200, '개별 파일 삭제');
+    await row.waitFor({ state: 'detached' });
+    // 수정 화면은 응답 전에 행을 숨기므로 새 상세 페이지에서 다시 확인합니다.
+    downloads.candidate = await detail(page, base, out, 'candidate', remaining, 'deleted', updatedAnswer);
+    return downloads;
+  }
   if (phase === 'restored') {
-    downloads.candidate = await detail(page, base, out, 'candidate', files('candidate'));
+    downloads.candidate = await detail(page, base, out, 'candidate', remaining, 'recovered', updatedAnswer);
   }
   await page.goto(base + faq + 'selectFaqList.do');
   await page.locator('a[onclick*="insertFaqView.do"]').click();
@@ -73,27 +123,14 @@ export async function checkAttachments(page, base, out, phase) {
   await page.locator('#qestnSj').fill(title(phase));
   await page.locator('#qestnCn').fill(`복구 질문 ${phase}`);
   await page.locator('#answerCn').fill(`복구 답변 ${phase}`);
-  const upload = files(phase);
-  await page.locator('#egovComFileUploader').setInputFiles(upload);
-  // onchange가 선택 목록을 다 그린 뒤에만 등록하고, 유효성 경고를 확인창으로 처리하지 않습니다.
-  const selected = page.locator('#egovComFileList span');
-  await selected.nth(upload.length - 1).waitFor();
-  assert.deepEqual(await selected.allTextContents(), upload.map(file => file.name));
-  const [response] = await Promise.all([
-    page.waitForResponse(r => r.url() === base + faq + 'insertFaq.do' && r.request().method() === 'POST'),
-    page.waitForEvent('dialog').then(async dialog => {
-      if (dialog.type() !== 'confirm') {
-        await dialog.dismiss();
-        assert.fail(`FAQ ${phase}: ${dialog.message()}`);
-      }
-      await dialog.accept();
-    }),
-    page.locator('input.s_submit').click(),
-  ]);
-  assert.equal(response.status(), 200, 'FAQ 등록');
-  assert.match(response.request().headers()['content-type'], /^multipart\/form-data;/);
-  await page.locator('form[name=faqForm] input[name=searchWrd]').waitFor();
-  downloads[phase] = await detail(page, base, out, phase, upload);
-  console.log('FAQ attachments:', phase, JSON.stringify(downloads));
+  const upload = phase === 'candidate' ? original : files(phase);
+  await uploadFiles(page, base, 'insertFaq.do', upload);
+  downloads[phase] = await detail(page, base, out, phase, upload, phase);
+  if (phase === 'candidate') {
+    await edit(page, base, original.length);
+    await page.locator('#answerCn').fill(updatedAnswer);
+    await uploadFiles(page, base, 'updateFaq.do', [revised]);
+    downloads.updated = await detail(page, base, out, 'candidate', updated, 'updated', updatedAnswer);
+  }
   return downloads;
 }

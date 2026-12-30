@@ -63,10 +63,12 @@ start() {
           # 세 계정은 백업 전에 한 번만 생성하며 복원 후에는 로그인 화면에서 다시 인증합니다.
           (umask 077; python3 .github/security7/tomcat.py --policy-members "${client[@]}" > "$stage/policy-members.json")
           check_policy candidate "${client[@]}"
+        elif [[ $5 == edited ]]; then
+          check_policy edited "${client[@]}"
         elif [[ $5 == restored ]]; then
           check_policy restored "${client[@]}" --source "${original_client[@]}"
         fi
-        if [[ -n ${PREVIOUS_WAR:-} ]]; then
+        if [[ -n ${PREVIOUS_WAR:-} && $5 != edited ]]; then
           node .github/security7/browser.mjs "$url" "$db" "$5" "$stage/member.json" "$spki" "${client[@]}"
         fi
       fi
@@ -189,7 +191,7 @@ snapshot() {
   "${client[@]}" <<< 'SELECT * FROM COMTNMEMOTODO ORDER BY TODO_ID;' > "$stage/$1.memo"
   "${client[@]}" > "$stage/$1.files" <<'SQL'
 SELECT CONCAT(q.QESTN_SJ, '|', q.FAQ_ID, '|', f.ATCH_FILE_ID, '|', d.FILE_SN, '|',
-              d.FILE_STRE_COURS, '|', d.STRE_FILE_NM, '|', d.ORIGNL_FILE_NM, '|', d.FILE_SIZE)
+              d.FILE_STRE_COURS, '|', d.STRE_FILE_NM, '|', d.ORIGNL_FILE_NM, '|', d.FILE_SIZE, '|', q.ANSWER_CN)
 FROM COMTNFAQINFO q JOIN COMTNFILE f ON q.ATCH_FILE_ID=f.ATCH_FILE_ID
 JOIN COMTNFILEDETAIL d ON f.ATCH_FILE_ID=d.ATCH_FILE_ID
 WHERE f.USE_AT='Y' AND q.QESTN_SJ IN ('첨부 복구 candidate', '첨부 복구 restored')
@@ -201,41 +203,59 @@ SQL
   "${client[@]}" <<< "SELECT AUTHOR_CODE FROM COMTNAUTHORROLERELATE WHERE ROLE_CODE='ci-main';" > "$stage/$1.policy"
 }
 
+compare_snapshot() {
+  local part
+  for part in counts memo files sha256 policy; do
+    cmp "$stage/$1.$part" "$stage/$2.$part"
+  done
+}
+
+# 매 시점에 Tomcat을 중지한 상태에서 DB와 볼륨을 함께 복제합니다.
+restore_checkpoint() {
+  snapshot "$1"
+  backup > "$stage/after.dump"
+  test -s "$stage/after.dump"
+  storage ro tar -cf - . > "$stage/uploads.tar"
+  recovered=$(docker volume create)
+  store=$recovered
+  storage rw tar -xf - < "$stage/uploads.tar"
+  original=$fixture
+  original_client=("${client[@]}")
+  fixture=
+  start_db
+  if [[ $db == postgres ]]; then
+    docker exec -i "$fixture" sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" pg_restore -h127.0.0.1 -U com --exit-on-error --single-transaction --no-owner -d com' < "$stage/after.dump"
+  else
+    "${client[@]}" < "$stage/after.dump"
+  fi
+  snapshot "$2"
+  compare_snapshot "$1" "$2"
+}
+
+check_original() (
+  store=$uploads
+  client=("${original_client[@]}")
+  snapshot "$2"
+  compare_snapshot "$1" "$2"
+)
+
 start "$stage/previous" ROOT 200 'id="loginForm"' previous
 backup > "$stage/before.dump"
 test -s "$stage/before.dump"
 start "$stage/ROOT" ROOT 200 'id="loginForm"' candidate
-snapshot source
-backup > "$stage/after.dump"
-test -s "$stage/after.dump"
-storage ro tar -cf - . > "$stage/uploads.tar"
-recovered=$(docker volume create)
-store=$recovered
-storage rw tar -xf - < "$stage/uploads.tar"
+restore_checkpoint edited reopened
+start "$stage/ROOT" ROOT 200 'id="loginForm"' edited
+check_original edited preserved
 
-# 빈 컨테이너에 백업만 복원합니다. DDL·DML을 다시 적용하지 않습니다.
-original=$fixture
-original_client=("${client[@]}")
-fixture=
-start_db
-if [[ $db == postgres ]]; then
-  docker exec -i "$fixture" sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" pg_restore -h127.0.0.1 -U com --exit-on-error --single-transaction --no-owner -d com' < "$stage/after.dump"
-else
-  "${client[@]}" < "$stage/after.dump"
-fi
-snapshot restored
-cmp "$stage/source.counts" "$stage/restored.counts"
-cmp "$stage/source.memo" "$stage/restored.memo"
-cmp "$stage/source.files" "$stage/restored.files"
-cmp "$stage/source.sha256" "$stage/restored.sha256"
+# 삭제를 수행한 첫 복원본을 다음 백업의 원본으로 사용합니다.
+docker rm -fv "$original" >/dev/null
+original=
+docker volume rm "$uploads" >/dev/null
+uploads=$recovered
+recovered=
+restore_checkpoint source restored
 prepare_spring6 "$ROLLBACK_WAR" "$stage/restored"
 start "$stage/restored" ROOT 200 'id="loginForm"' restored
 snapshot written
-store=$uploads
-client=("${original_client[@]}")
-snapshot unchanged
-cmp "$stage/source.counts" "$stage/unchanged.counts"
-cmp "$stage/source.memo" "$stage/unchanged.memo"
-cmp "$stage/source.files" "$stage/unchanged.files"
-cmp "$stage/source.sha256" "$stage/unchanged.sha256"
+check_original source unchanged
 python3 .github/security7/recovery.py "$stage"
