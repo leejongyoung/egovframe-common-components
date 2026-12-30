@@ -1,4 +1,4 @@
-"""CI의 임시 MySQL과 Tomcat에서 세션 분리와 DB 권한 재적재를 확인합니다."""
+"""임시 DB의 매핑과 Tomcat의 세션별 인가 결과를 대조합니다."""
 import base64
 import hashlib
 from http.cookiejar import CookieJar
@@ -24,7 +24,7 @@ class NoRedirect(HTTPRedirectHandler):
 
 def request(client, path, status, *, form=None, redirect=None, accept='text/html'):
     data = urlencode(form).encode() if form is not None else None
-    req = Request('https://127.0.0.1:8080' + path, data, {'Accept': accept})
+    req = Request(BASE_URL + path, data, {'Accept': accept})
     try:
         response = client.open(req, timeout=30)
     except HTTPError as error:
@@ -45,21 +45,22 @@ def csrf(page):
 
 
 def database(sql):
-    return subprocess.run(['docker', 'exec', '-i', 'mysql', 'sh', '-c',
-                           'MYSQL_PWD="$MYSQL_PASSWORD" mysql -N -B -u"$MYSQL_USER" "$MYSQL_DATABASE"'],
-                          input=sql, stdout=subprocess.PIPE, text=True, check=True).stdout.strip()
+    return subprocess.run(DB_CLIENT, input=sql, stdout=subprocess.PIPE,
+                          text=True, check=True).stdout.strip()
 
 
 def member(name, tls, role='ROLE_USER'):
     password = secrets.token_hex(12)
     digest = hashlib.sha256((name + password).encode()).digest()
+    # CHAR(20) 회원 키와 VARCHAR(20) 권한 키를 DB의 공백 처리와 무관하게 일치시킵니다.
+    member_id = name.ljust(20, '0')
     database(f"""
         INSERT INTO COMTNGNRLMBER
             (MBER_ID, PASSWORD, MBER_NM, ZIP, ADRES, AREA_NO, MBER_STTUS, END_TELNO,
              MBTLNUM, MIDDLE_TELNO, ESNTL_ID, LOCK_AT, LOCK_CNT, CHG_PWD_LAST_PNTTM)
         VALUES ('{name}', '{base64.b64encode(digest).decode()}', '{name}', '00000', 'CI',
-                '02', 'P', '0000', '0000', '0000', '{name}', 'N', 0, NOW());
-        INSERT INTO COMTNEMPLYRSCRTYESTBS VALUES ('{name}', 'GNR', '{role}');
+                '02', 'P', '0000', '0000', '0000', '{member_id}', 'N', 0, CURRENT_TIMESTAMP);
+        INSERT INTO COMTNEMPLYRSCRTYESTBS VALUES ('{member_id}', 'GNR', '{role}');
     """)
     client = build_opener(HTTPSHandler(context=tls), HTTPCookieProcessor(CookieJar()), NoRedirect())
     token = csrf(request(client, LOGIN, 200))
@@ -97,7 +98,7 @@ def check_policy_reload(admin, user):
 
 
 def main():
-    tls = ssl.create_default_context(cafile=sys.argv[1])
+    tls = ssl.create_default_context(cafile=CERTIFICATE)
     guest = build_opener(HTTPSHandler(context=tls), NoRedirect())
     request(guest, ADMIN, 401, accept='application/json')
     request(guest, ADMIN, 302, redirect=LOGIN)
@@ -113,4 +114,5 @@ def main():
 
 
 if __name__ == '__main__':
+    CERTIFICATE, BASE_URL, *DB_CLIENT = sys.argv[1:]
     main()

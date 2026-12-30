@@ -93,7 +93,16 @@ JDK 17·21·25 모두 Java 17을 대상으로 컴파일합니다. 각 실행 전
 
 로그인 검증에는 HTTPS가 필요합니다. CI는 실행별 임시 인증서를 신뢰하고 `web.xml`의 `Secure` 세션 쿠키 설정을 그대로 사용합니다. Tomcat 11은 빌드와 같은 JDK 17·21·25로 구동하고 시작 로그에서 실제 JVM 버전을 확인합니다.
 
-임시 DB의 관리자 전용 경로에 관리자가 일반회원 권한을 등록한 뒤 해제합니다. DB 매핑이 0 → 1 → 0으로 바뀌고, 재로그인 없이 같은 회원의 응답이 403 → 200 → 403으로 바뀌어야 통과합니다.
+임시 DB의 관리자 전용 경로에 관리자가 일반회원 권한을 등록한 뒤 해제합니다. DB 매핑이 0 → 1 → 0으로 바뀌고, 재로그인 없이 같은 회원의 응답이 403 → 200 → 403으로 바뀌어야 통과합니다. 이어 한 회원이 로그아웃해도 다른 회원의 인증이 유지되는지 확인합니다.
+
+JUnit은 MySQL 8에서 실행합니다. 같은 WAR의 HTTPS 검증은 MySQL 8, PostgreSQL 17.6, MariaDB 11.4.14에서 각각 실행합니다. PostgreSQL·MariaDB는 저장소의 해당 DDL·DML로 시작하고 종료 시 폐기합니다. WAR 빌드 후 Docker 환경에서 아래처럼 두 DB를 따로 확인할 수 있습니다. `TOMCAT_JDK`는 빌드 JDK에 맞추세요.
+
+```sh
+TOMCAT_JDK=17 bash .github/security7/tomcat.sh postgres
+TOMCAT_JDK=17 bash .github/security7/tomcat.sh maria
+```
+
+`mysql` 인수는 포크 CI가 시작한 전용 컨테이너에 테스트 데이터를 추가하므로 기존 개발 DB에는 사용하지 마세요.
 
 ## 공통컴포넌트 구동 방법
 

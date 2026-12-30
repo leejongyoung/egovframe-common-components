@@ -81,58 +81,15 @@ jobs:
         name: tests-${{ matrix.java }}-${{ matrix.boot }}
         path: egovframe-common-components/target/tests.txt
         if-no-files-found: error
-    - name: Verify the WAR and DB policy reload on Tomcat 11 / JDK ${{ matrix.java }}
+    - name: Verify Tomcat 11 session isolation and DB policy reload on MySQL, PostgreSQL and MariaDB
       env:
         TOMCAT_JDK: ${{ matrix.java }}
       run: |
-        stage=$(mktemp -d)
-        trap 'rm -rf "$stage"' EXIT
-        # Secure 세션 쿠키를 유지하도록 이번 실행에서만 신뢰하는 인증서를 사용합니다.
-        mkdir "$stage/tls"
-        openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost \
-          -addext 'subjectAltName=IP:127.0.0.1' \
-          -keyout "$stage/tls/server.key" -out "$stage/tls/server.crt"
-        start() {
-          docker run -d --name common --network host \
-            -v "$stage/tls:/tls:ro" \
-            -v "$PWD/.github/security7/server.xml:/usr/local/tomcat/conf/server.xml:ro" \
-            -v "$1:/usr/local/tomcat/webapps/$2:ro" "tomcat:11.0-jdk${TOMCAT_JDK}-temurin"
-          for attempt in {1..60}; do
-            code=$(curl --cacert "$stage/tls/server.crt" -s -o page -w '%{http_code}' \
-              --max-time 5 https://127.0.0.1:8080/uat/uia/egovLoginUsr.do || true)
-            if [[ $code == "$3" ]] && grep -Fq "$4" page; then
-              docker logs common 2>&1 | grep -E 'Server version name:|JVM Version:' | tee "$stage/versions"
-              grep -Eq 'Server version name:[[:space:]]+Apache Tomcat/11[.]' "$stage/versions"
-              grep -Eq "JVM Version:[[:space:]]+${TOMCAT_JDK}[.]" "$stage/versions"
-              echo "Login JSP: HTTP $code"
-              if [[ $code == 200 ]]; then
-                python3 .github/security7/tomcat.py "$stage/tls/server.crt"
-              fi
-              docker rm -f common
-              return 0
-            fi
-            sleep 2
-          done
-          docker logs common 2>&1 | grep -E 'SEVERE|Caused by:' | cut -c1-200
-          return 1
-        }
-        war="$PWD/target/egovframe-template-common-components-5.1.0.war"
-        start "$war" ROOT.war 503 init-crypto-key.sh
-        # 원본 WAR와 저장소 설정은 유지하고 임시 배포본에만 키를 생성합니다.
-        unzip -q "$war" -d "$stage/ROOT"
-        mkdir -p "$stage/src/main"
-        ln -s "$stage/ROOT/WEB-INF/classes" "$stage/src/main/resources"
-        (cd "$stage" && java -cp 'ROOT/WEB-INF/classes:ROOT/WEB-INF/lib/*' \
-          egovframework.com.cmm.crypto.EgovCryptoKeyInitializer --generate -y >/dev/null)
-        # 기본 전체 URL 규칙보다 먼저 FDL에서 관리자 전용 경로를 검사합니다.
-        docker exec -i mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -u"$MYSQL_USER" "$MYSQL_DATABASE"' <<'SQL'
-        INSERT INTO COMTNROLEINFO VALUES ('ci-admin', 'CI admin', '/sec/ram/EgovAuthorList[.]do', '', 'url', '0', NOW());
-        INSERT INTO COMTNAUTHORROLERELATE VALUES ('ROLE_ADMIN', 'ci-admin', NOW());
-        INSERT INTO COMTNROLEINFO VALUES ('ci-main', 'CI main', '/uat/uia/actionMain[.]do', '', 'url', '0', NOW());
-        INSERT INTO COMTNAUTHORROLERELATE VALUES ('ROLE_ADMIN', 'ci-main', NOW());
-        SQL
-        start "$stage/ROOT" ROOT 200 'id="loginForm"'
-        grep -Fq '/uat/uia/actionLogin.do' page
+        for db in mysql postgres maria; do
+          echo "::group::Tomcat 11 / JDK $TOMCAT_JDK / $db"
+          bash .github/security7/tomcat.sh "$db"
+          echo "::endgroup::"
+        done
 
   compare-tests:
     needs: build
