@@ -6,13 +6,13 @@
 # separate terms of service, privacy policy, and support
 # documentation.
 
-name: Common WAR JUnit, Chrome and backup recovery
+name: Common WAR JUnit, Chrome roles, memo and recovery
 
 on:
   push:
-    branches: [ "test/common-boot4-browser-recovery" ]
+    branches: [ "test/common-boot4-chrome18" ]
   pull_request:
-    branches: [ "test/common-boot4-browser-recovery" ]
+    branches: [ "test/common-boot4-chrome18" ]
 
 permissions:
   contents: read
@@ -74,7 +74,7 @@ jobs:
     - name: Package the Spring 6 rollback WAR
       working-directory: previous
       run: mvn -B -ntp -DskipTests package
-    - name: Verify JUnit, Tomcat 11, Chrome and backup recovery on ${{ matrix.db }}
+    - name: Verify JUnit, Tomcat 11, Chrome roles, memo and recovery on ${{ matrix.db }}
       env:
         TOMCAT_JDK: ${{ matrix.java }}
         PREVIOUS_WAR: ${{ github.workspace }}/previous/target/egovframe-template-common-components-5.1.0.war
@@ -86,6 +86,7 @@ jobs:
           egovframe-common-components/target/common-tests.txt
           egovframe-common-components/target/tests.txt
           egovframe-common-components/target/ops/
+          egovframe-common-components/target/chrome/
         if-no-files-found: error
 
   compare-tests:

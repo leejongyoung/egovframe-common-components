@@ -14,8 +14,11 @@ for phase in ('previous', 'candidate', 'restored'):
         raise SystemExit(f'{phase}: 이전 메모의 ID가 바뀌었습니다.')
     records = current
 
-counts = {name: int((stage / f'{name}.total').read_text())
-          for name in ('source', 'restored', 'written', 'unchanged')}
+snapshots = ('source', 'restored', 'written', 'unchanged')
+roles = {name: (stage / f'{name}.policy').read_text().strip() for name in snapshots}
+if any(value != 'ROLE_ADMIN' for value in roles.values()):
+    raise SystemExit(f'복원 전후 ci-main 권한이 관리자 전용이 아닙니다: {roles}')
+counts = {name: int((stage / f'{name}.total').read_text()) for name in snapshots}
 if counts != {'source': 2, 'restored': 2, 'written': 3, 'unchanged': 2}:
     raise SystemExit(f'복원 전후 회원 메모 개수가 다릅니다: {counts}')
 rows = (stage / 'source.counts').read_bytes()
@@ -26,6 +29,7 @@ result = {
     'counts_sha256': hashlib.sha256(rows).hexdigest(),
     'memo_sha256': hashlib.sha256((stage / 'source.memo').read_bytes()).hexdigest(),
     'member_memos': counts,
+    'ci_main_roles': roles,
 }
 (ops / 'recovery.json').write_text(json.dumps(result) + '\n')
 print('Recovery:', json.dumps(result))

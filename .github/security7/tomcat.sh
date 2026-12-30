@@ -35,7 +35,7 @@ start() {
       if [[ $code == 200 ]]; then
         grep -Fq '/uat/uia/actionLogin.do' "$stage/page"
         if [[ $5 == candidate ]]; then
-          python3 .github/security7/tomcat.py "$stage/tls/server.crt" "$url" "${client[@]}"
+          python3 .github/security7/tomcat.py "$stage/tls/server.crt" "$url" "$db" "$spki" "${client[@]}"
         fi
         if [[ -n ${PREVIOUS_WAR:-} ]]; then
           node .github/security7/browser.mjs "$url" "$db" "$5" "$stage/member.json" "$spki" "${client[@]}"
@@ -114,6 +114,8 @@ if [[ $1 != mysql ]]; then
   rm "$props.bak"
 fi
 grep -Fxq "Globals.DbType = $1" "$props"
+spki=$(openssl x509 -in "$stage/tls/server.crt" -pubkey -noout |
+  openssl pkey -pubin -outform der | openssl dgst -sha256 -binary | openssl base64 -A)
 if [[ -z ${PREVIOUS_WAR:-} ]]; then
   start "$stage/ROOT" ROOT 200 'id="loginForm"' candidate
   exit 0
@@ -121,8 +123,6 @@ fi
 
 # 두 WAR는 같은 키와 DB 설정을 사용하고 실행 중인 Tomcat은 한 번에 하나만 둡니다.
 mkdir -p target/ops
-spki=$(openssl x509 -in "$stage/tls/server.crt" -pubkey -noout |
-  openssl pkey -pubin -outform der | openssl dgst -sha256 -binary | openssl base64 -A)
 unzip -q "$PREVIOUS_WAR" -d "$stage/previous"
 test -f "$stage/previous/WEB-INF/lib/spring-core-6.2.19-egov.2.jar"
 old_props="$stage/previous/WEB-INF/classes/egovframework/egovProps"
@@ -156,6 +156,8 @@ snapshot() {
   done < "$stage/tables" | "${client[@]}" > "$stage/$1.counts"
   "${client[@]}" <<< 'SELECT * FROM COMTNMEMOTODO ORDER BY TODO_ID;' > "$stage/$1.memo"
   "${client[@]}" <<< "SELECT COUNT(*) FROM COMTNMEMOTODO WHERE WRTER_ID='ciMemo00000000000000';" > "$stage/$1.total"
+  # 복원 후에도 관리자 매핑은 유지되고 회원에게 부여했던 권한은 없어야 합니다.
+  "${client[@]}" <<< "SELECT AUTHOR_CODE FROM COMTNAUTHORROLERELATE WHERE ROLE_CODE='ci-main';" > "$stage/$1.policy"
 }
 
 start "$stage/previous" ROOT 200 'id="loginForm"' previous

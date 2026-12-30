@@ -119,6 +119,10 @@ def main():
     request(first, ADMIN, 401, accept='application/json')
     content(second, 'ciMemberTwo')
     print('Tomcat: JSON 401, login redirect, member 403, CSRF 403 and isolated logout passed')
+    accounts = [{'user': user, 'password': _create_member(user, role)} for user, role in (
+        ('ciChromeAdmin', 'ROLE_ADMIN'), ('ciChromeOne', 'ROLE_USER'), ('ciChromeTwo', 'ROLE_USER'))]
+    subprocess.run(['node', '.github/security7/chrome-policy.mjs', BASE_URL, DB, SPKI, *DB_CLIENT],
+                   input=json.dumps(accounts), text=True, check=True)
 
 
 if __name__ == '__main__':
@@ -127,5 +131,5 @@ if __name__ == '__main__':
         user = 'ciMemo'.ljust(20, '0')
         print(json.dumps({'user': user, 'password': _create_member(user, 'ROLE_USER')}))
     else:
-        CERTIFICATE, BASE_URL, *DB_CLIENT = sys.argv[1:]
+        CERTIFICATE, BASE_URL, DB, SPKI, *DB_CLIENT = sys.argv[1:]
         main()

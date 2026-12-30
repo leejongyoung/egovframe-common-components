@@ -79,12 +79,13 @@ egovframe-template-common-components
 | 빌드 | Maven (결과물 `target/egovframe-template-common-components-5.1.0.war`) |
 
 이 포크는 공식 지원 조합이 아닌 전환 검증용입니다. 기존 XML 설정과 외장 Tomcat WAR 배포 방식을 유지합니다.
-JDK, Maven, Python 3, Docker, LibreOffice와 `pdftotext`가 필요합니다.
+JDK, Maven, Python 3, Docker, LibreOffice, `pdftotext`, Google Chrome, 한글 글꼴과 Node.js 20 이상이 필요합니다.
 이 브랜치에서는 일반 `mvn package`나 기존 Dockerfile 대신 아래 통합 빌드를 사용하세요. 공개 5.1.0과 보안 이행판은 Maven 좌표가 같지만 서로 다른 바이너리입니다. 공통컴포넌트와 나란히 별도의 `egovframe-runtime` 사본을 준비하고, 해당 커밋의 FDL과 WAR를 한 번에 빌드합니다. `mvn install`로 로컬 저장소의 배포본을 덮어쓰지 않습니다.
 
 ```sh
 git clone --branch integration/security7-starters https://github.com/leejongyoung/egovframe-runtime.git ../egovframe-runtime
 git -C ../egovframe-runtime switch --detach 5a5b4615d9e6cfab82220f1897c45287cc986ef3
+npm install --no-save --no-package-lock --ignore-scripts playwright-core@1.66.1
 export TOMCAT_JDK=17
 for boot in 4.1.4 4.2.1; do
   for db in mysql postgres maria; do
@@ -103,15 +104,17 @@ MySQL 8.0.46, PostgreSQL 17.6, MariaDB 11.4.14 각각 저장소의 DDL·DML로 �
 
 두 번째 인수인 Boot 버전을 생략하면 기존 WAR의 HTTPS 검증만 실행합니다. 별도로 초기화한 로컬 테스트 DB로 JUnit을 실행할 때는 `python3 .github/security7/verify.py 4.2.1 --db postgres --port 5432`처럼 지정하세요. 기본값은 MySQL입니다.
 
-### Chrome 업무와 백업 복귀
+### Chrome 권한 관리·메모 업무와 백업 복귀
+
+최신 WAR에서 관리자와 두 일반회원이 별도 Chrome 환경으로 한 번씩 로그인합니다. 관리자가 권한관리 화면에서 `ROLE_USER`의 `ci-main`을 등록했다 해제하면 두 회원 모두 재로그인 없이 `403 → 200 → 403`으로 바뀌어야 합니다. 매 단계에서 화면·DB·두 회원의 응답과 별도 관리자 전용 주소의 403을 확인합니다. 한 회원이 로그아웃한 뒤에도 다른 회원과 관리자의 로그인이 유지돼야 합니다. 결과는 `target/chrome`에 저장합니다.
 
 이 브랜치의 CI는 앞선 18개 조합마다 Spring 6.2.19-egov.2 이전 WAR → 현재 WAR → 별도 컨테이너에 복원한 DB와 이전 WAR 순으로 기동합니다. Chrome에서 일반회원의 로그인·한글 메모 등록·검색·상세 조회·로그아웃을 진행하고 현재 WAR에서는 프레임 메뉴와 재로그인도 확인합니다.
 
 고정한 이전 WAR에서는 단독 로그인과 로그인 직후 본문의 프레임 예외([#1419](https://github.com/eGovFramework/egovframe-common-components/issues/1419))도 따로 재현해 기록합니다. 현재 WAR의 단독·프레임 화면에서는 JavaScript 예외가 한 건이라도 있으면 실패합니다.
 
-같은 검사를 실행하려면 Chrome, 한글 글꼴, Node.js 20 이상과 `npm install --no-save --no-package-lock --ignore-scripts playwright-core@1.66.1`이 필요합니다. 별도 사본의 `ee591d2d971d474f2591de7c50c9179f7feb43f4`에서 `mvn -B -ntp -DskipTests package`로 이전 WAR만 준비합니다. 위 실행 예시에서 `PREVIOUS_WAR`에 해당 WAR의 절대 경로를 내보낸 뒤 DB와 Boot 두 인수를 모두 지정하세요.
+메모와 복귀까지 검사하려면 별도 사본의 `ee591d2d971d474f2591de7c50c9179f7feb43f4`에서 `mvn -B -ntp -DskipTests package`로 이전 WAR를 준비합니다. 위 실행 예시에서 `PREVIOUS_WAR`에 해당 WAR의 절대 경로를 내보낸 뒤 DB와 Boot 두 인수를 모두 지정하세요. 이전 WAR에서는 관리자 화면 검사를 반복하지 않습니다.
 
-전환 직전에 Tomcat을 중지하고 논리 백업을 만듭니다. 현재 WAR의 쓰기까지 포함한 두 번째 백업을 새 DB에 복원해 테이블별 행 수와 메모 전체 내용을 대조합니다. 복귀 후에는 기존 두 메모 조회와 새 메모 등록, 원본 불변을 확인합니다. `target/ops`에는 결과와 화면만 남깁니다. 임시 계정 정보·키·백업은 업로드하지 않습니다.
+전환 직전에 Tomcat을 중지하고 논리 백업을 만듭니다. 현재 WAR의 쓰기까지 포함한 두 번째 백업을 새 DB에 복원해 테이블별 행 수와 메모 전체 내용을 대조합니다. 복귀 후에는 기존 두 메모 조회와 새 메모 등록, 원본 불변을 확인합니다. 복원 전후와 복귀 후 쓰기를 마친 시점에 원본과 복원본 모두 `ci-main`에 `ROLE_ADMIN`만 남아야 합니다. `target/ops`에는 결과와 화면만 남깁니다. 임시 비밀번호·키·백업은 업로드하지 않습니다.
 
 ## 공통컴포넌트 구동 방법
 
