@@ -1,0 +1,46 @@
+name: Spring Security 7
+
+on:
+  push:
+    branches: [feat/security7-migration]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  security:
+    if: github.repository == 'leejongyoung/egovframe-common-components'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        boot: ['4.1.4', '4.2.1']
+        java: ['17', '21', '25']
+    name: Boot ${{ matrix.boot }} / JDK ${{ matrix.java }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: egovframe-common-components
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          repository: leejongyoung/egovframe-runtime
+          ref: b033e1ff9e2c4bd3bc8d1f30d765c50d9287d3f7
+          path: egovframe-runtime
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+          cache: maven
+          cache-dependency-path: |
+            egovframe-runtime/pom.xml
+            egovframe-runtime/Boot/org.egovframe.boot.starter.security/pom.xml
+            egovframe-runtime/Foundation/org.egovframe.rte.fdl.security/pom.xml
+            egovframe-common-components/.github/security7/**
+      - name: Package and test security modules with release 17
+        run: |
+          mvn --version
+          python3 egovframe-common-components/.github/security7/verify.py '${{ matrix.boot }}'

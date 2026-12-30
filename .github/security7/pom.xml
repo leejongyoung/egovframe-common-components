@@ -1,0 +1,15 @@
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+    <modelVersion>4.0.0</modelVersion>
+    <groupId>egovframework.verification</groupId>
+    <artifactId>security-reactor</artifactId>
+    <version>1.0</version>
+    <packaging>pom</packaging>
+    <!-- 두 포크를 나란히 체크아웃합니다. 원본 부모와 배포 좌표는 변경하지 않습니다. -->
+    <modules>
+        <module>../../../egovframe-runtime/Foundation/org.egovframe.rte.fdl.logging</module>
+        <module>../../../egovframe-runtime/Foundation/org.egovframe.rte.fdl.string</module>
+        <module>../../../egovframe-runtime/Foundation/org.egovframe.rte.fdl.security</module>
+        <module>../../../egovframe-runtime/Boot/org.egovframe.boot.starter.security</module>
+        <module>consumer</module>
+    </modules>
+</project>
