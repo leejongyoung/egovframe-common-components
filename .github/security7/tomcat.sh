@@ -19,6 +19,10 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost \
   -addext 'subjectAltName=IP:127.0.0.1' \
   -keyout "$stage/tls/server.key" -out "$stage/tls/server.crt"
 
+check_policy() {
+  node .github/security7/chrome-policy.mjs "$url" "$db" "$spki" "$@" < "$stage/policy-members.json"
+}
+
 start() {
   server=$(docker run -d --network "$network" \
     -v "$stage/tls:/tls:ro" \
@@ -35,7 +39,12 @@ start() {
       if [[ $code == 200 ]]; then
         grep -Fq '/uat/uia/actionLogin.do' "$stage/page"
         if [[ $5 == candidate ]]; then
-          python3 .github/security7/tomcat.py "$stage/tls/server.crt" "$url" "$db" "$spki" "${client[@]}"
+          python3 .github/security7/tomcat.py "$stage/tls/server.crt" "$url" "${client[@]}"
+          # 세 계정은 백업 전에 한 번만 생성하며 복원 후에는 로그인 화면에서 다시 인증합니다.
+          (umask 077; python3 .github/security7/tomcat.py --policy-members "${client[@]}" > "$stage/policy-members.json")
+          check_policy candidate "${client[@]}"
+        elif [[ $5 == restored ]]; then
+          check_policy restored "${client[@]}" --source "${original_client[@]}"
         fi
         if [[ -n ${PREVIOUS_WAR:-} ]]; then
           node .github/security7/browser.mjs "$url" "$db" "$5" "$stage/member.json" "$spki" "${client[@]}"

@@ -21,6 +21,18 @@ if any(value != 'ROLE_ADMIN' for value in roles.values()):
 counts = {name: int((stage / f'{name}.total').read_text()) for name in snapshots}
 if counts != {'source': 2, 'restored': 2, 'written': 3, 'unchanged': 2}:
     raise SystemExit(f'복원 전후 회원 메모 개수가 다릅니다: {counts}')
+policies = {}
+for phase, folder in [('candidate', Path('target/chrome')), ('restored', Path('target/chrome/restored'))]:
+    policy = json.loads((folder / 'policy.json').read_text())
+    if policy['phase'] != phase or policy['db'] != report['db']:
+        raise SystemExit(f'{phase}: Chrome 권한 검증 대상 불일치')
+    policies[phase] = policy
+for key in ('logins', 'afterLogout'):
+    if policies['candidate'][key] != policies['restored'][key]:
+        raise SystemExit(f'복귀 후 세션 검증 결과 불일치: {key}')
+for current, restored in zip(policies['candidate']['stages'], policies['restored']['stages'], strict=True):
+    if restored.pop('original') != ['ROLE_ADMIN'] or restored != current:
+        raise SystemExit(f"복귀 후 권한 검증 결과 불일치: {current['stage']}")
 rows = (stage / 'source.counts').read_bytes()
 result = {
     'db': report['db'],
@@ -30,6 +42,7 @@ result = {
     'memo_sha256': hashlib.sha256((stage / 'source.memo').read_bytes()).hexdigest(),
     'member_memos': counts,
     'ci_main_roles': roles,
+    'policy_phases': list(policies),
 }
 (ops / 'recovery.json').write_text(json.dumps(result) + '\n')
 print('Recovery:', json.dumps(result))

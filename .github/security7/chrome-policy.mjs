@@ -3,7 +3,13 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { chromium } from 'playwright-core';
 
-const [base, db, spki, client, ...args] = process.argv.slice(2);
+const [base, db, spki, phase, ...commands] = process.argv.slice(2);
+const restored = phase === 'restored';
+assert.ok(restored || phase === 'candidate');
+const split = commands.indexOf('--source');
+assert.equal(split > 0, restored);
+const active = restored ? commands.slice(0, split) : commands;
+const source = restored ? commands.slice(split + 1) : null;
 const accounts = JSON.parse(readFileSync(0, 'utf8'));
 const login = '/uat/uia/egovLoginUsr.do';
 const content = '/EgovContent.do';
@@ -11,10 +17,15 @@ const main = '/uat/uia/actionMain.do';
 const adminList = '/sec/ram/EgovAuthorList.do';
 const roleList = '/sec/ram/EgovAuthorRoleList.do';
 const logout = 'a[onclick*="egovUnitContentLogoutForm"]';
-const out = 'target/chrome';
+const out = restored ? 'target/chrome/restored' : 'target/chrome';
 mkdirSync(out, { recursive: true });
 const browser = await chromium.launch({ channel: 'chrome', args: [`--ignore-certificate-errors-spki-list=${spki}`] });
 const errors = [];
+
+function roles([client, ...args]) {
+  const input = "SELECT AUTHOR_CODE FROM COMTNAUTHORROLERELATE WHERE ROLE_CODE='ci-main' ORDER BY AUTHOR_CODE;\n";
+  return execFileSync(client, args, { input, encoding: 'utf8' }).trim().split(/\r?\n/);
+}
 
 async function visit(page, path, expected) {
   const response = await page.goto(base + path);
@@ -91,13 +102,14 @@ try {
   for (const [stage, expected] of [['before', 403], ['granted', 200], ['revoked', 403]]) {
     const row = await roleRow(admin.page);
     const flag = await row.locator('select[name=regYn]').inputValue();
-    const input = "SELECT COUNT(*) FROM COMTNAUTHORROLERELATE WHERE ROLE_CODE='ci-main' AND AUTHOR_CODE='ROLE_USER';\n";
-    const count = execFileSync(client, args, { input, encoding: 'utf8' }).trim();
+    const assigned = roles(active);
+    const original = restored ? roles(source) : undefined;
     assert.equal(flag, expected === 200 ? 'Y' : 'N');
-    assert.equal(count, flag === 'Y' ? '1' : '0');
+    assert.deepEqual(assigned, flag === 'Y' ? ['ROLE_ADMIN', 'ROLE_USER'] : ['ROLE_ADMIN']);
+    if (restored) assert.deepEqual(original, ['ROLE_ADMIN'], `source DB: ${stage}`);
     await row.screenshot({ path: `${out}/${stage}.png` });
     const members = await Promise.all([first, second].map(member => checkMember(member, expected)));
-    stages.push({ stage, flag, count, members });
+    stages.push({ stage, flag, assigned, original, members });
     if (stage !== 'revoked') await save(admin.page, row, stage === 'before' ? 'Y' : 'N');
   }
   await first.page.locator(logout).click();
@@ -112,8 +124,16 @@ try {
   await second.page.screenshot({ path: `${out}/still-signed-in.png` });
   const logins = [admin, first, second].map(session => session.logins);
   assert.deepEqual(logins, [1, 1, 1]);
-  if (errors.length) throw errors[0];
-  const report = { db, chrome: browser.version(), stages, logins, afterLogout: {
+  // 이전 WAR의 단독 로그인과 본문(메인 주소의 내부 전달 포함)에서만 #1419를 재현합니다.
+  const legacyPages = errors.map(error => {
+    const path = error.stack?.match(/\/(uat\/uia\/egovLoginUsr|EgovContent|uat\/uia\/actionMain)\.do:\d+:\d+/)?.[1];
+    if (!restored || !path || !error.message.includes("reading 'location'")) throw error;
+    return path;
+  });
+  if (restored) {
+    assert.deepEqual([...new Set(legacyPages)].sort(), ['EgovContent', 'uat/uia/actionMain', 'uat/uia/egovLoginUsr']);
+  }
+  const report = { db, phase, chrome: browser.version(), stages, logins, legacyPages, afterLogout: {
     first: new URL(denied.url()).pathname, second: second.user, admin: new URL(admin.page.url()).pathname,
   } };
   writeFileSync(`${out}/policy.json`, JSON.stringify(report) + '\n');

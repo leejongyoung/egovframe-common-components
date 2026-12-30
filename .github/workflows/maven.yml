@@ -6,13 +6,13 @@
 # separate terms of service, privacy policy, and support
 # documentation.
 
-name: Common WAR JUnit, Chrome roles, memo and recovery
+name: Common WAR JUnit and Chrome policy before and after recovery
 
 on:
   push:
-    branches: [ "test/common-boot4-chrome18" ]
+    branches: [ "integration/security7-restored-policy" ]
   pull_request:
-    branches: [ "test/common-boot4-chrome18" ]
+    branches: [ "integration/security7-restored-policy" ]
 
 permissions:
   contents: read
@@ -74,7 +74,7 @@ jobs:
     - name: Package the Spring 6 rollback WAR
       working-directory: previous
       run: mvn -B -ntp -DskipTests package
-    - name: Verify JUnit, Tomcat 11, Chrome roles, memo and recovery on ${{ matrix.db }}
+    - name: Verify JUnit, Chrome roles and session isolation before and after recovery on ${{ matrix.db }}
       env:
         TOMCAT_JDK: ${{ matrix.java }}
         PREVIOUS_WAR: ${{ github.workspace }}/previous/target/egovframe-template-common-components-5.1.0.war
