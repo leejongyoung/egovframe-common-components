@@ -11,6 +11,7 @@ import org.springframework.security.web.FilterChainProxy;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.csrf.CsrfToken;
 import org.springframework.security.web.csrf.HttpSessionCsrfTokenRepository;
+import org.springframework.security.web.csrf.XorCsrfTokenRequestAttributeHandler;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import jakarta.servlet.Filter;
@@ -24,11 +25,13 @@ import jakarta.servlet.http.HttpServletResponse;
  * <p>
  * Root Context의 {@link org.egovframe.rte.fdl.security.config.EgovSecurityConfiguration}에서
  * 생성한 {@link SecurityFilterChain}(CSRF 포함)을 {@link FilterChainProxy}로 노출하고,
- * {@code csrf=true}일 때 CSRF 토큰을 JSP/AJAX에서 사용할 수 있도록 {@code _csrf} 요청 속성으로 노출한다.
+ * {@code csrf=true}일 때 JSP/AJAX에서 사용할 CSRF 토큰을 {@code _csrf} 요청 속성으로 제공합니다.
  * </p>
  */
 @Configuration
 public class EgovCsrfSecurityConfig {
+
+	private static final XorCsrfTokenRequestAttributeHandler CSRF_HANDLER = new XorCsrfTokenRequestAttributeHandler();
 
 	@Bean(name = { BeanIds.SPRING_SECURITY_FILTER_CHAIN, BeanIds.FILTER_CHAIN_PROXY })
 	public FilterChainProxy springSecurityFilterChain(SecurityFilterChain securityFilterChain) {
@@ -41,9 +44,8 @@ public class EgovCsrfSecurityConfig {
 	}
 
 	/**
-	 * 시큐리티 필터 체인을 거치지 않은 요청(예: 로그인 실패 때 로그인 필터가 로그인 화면으로 forward)에서 쓸 CSRF 토큰을 만든다.
-	 * 세션에 저장된 원본 토큰을 화면에 그대로 내보내면 검증(XorCsrfTokenRequestAttributeHandler)에서 거부되므로,
-	 * 필터 체인이 하는 것과 같은 방식으로 가린 토큰을 돌려준다. 세션에 토큰이 없으면 null.
+	 * 로그인 실패 후 화면으로 전달된 요청처럼 필터 체인을 거치지 않은 경우에도
+	 * 세션 토큰을 가려서 제공합니다. 저장된 토큰이 없으면 새 세션을 만들지 않습니다.
 	 */
 	public static CsrfToken maskedSessionToken(HttpServletRequest request, HttpServletResponse response,
 			HttpSessionCsrfTokenRepository repository) {
@@ -51,9 +53,20 @@ public class EgovCsrfSecurityConfig {
 		if (sessionToken == null) {
 			return null;
 		}
-		new org.springframework.security.web.csrf.XorCsrfTokenRequestAttributeHandler().handle(request, response, () -> sessionToken);
+		CSRF_HANDLER.handle(request, response, () -> sessionToken);
 		Object masked = request.getAttribute(CsrfToken.class.getName());
 		return masked instanceof CsrfToken token ? token : null;
+	}
+
+	public static CsrfToken resolveCsrfToken(HttpServletRequest request, HttpServletResponse response,
+			HttpSessionCsrfTokenRepository repository) {
+		if (request.getAttribute("_csrf") instanceof CsrfToken token) {
+			return token;
+		}
+		if (request.getAttribute(CsrfToken.class.getName()) instanceof CsrfToken token) {
+			return token;
+		}
+		return maskedSessionToken(request, response, repository);
 	}
 
 	private static final class CsrfTokenAttributeFilter extends OncePerRequestFilter {
@@ -85,19 +98,6 @@ public class EgovCsrfSecurityConfig {
 			}
 		}
 
-		private static CsrfToken resolveCsrfToken(HttpServletRequest request, HttpServletResponse response, HttpSessionCsrfTokenRepository repository) {
-			Object csrfAttribute = request.getAttribute("_csrf");
-			if (csrfAttribute instanceof CsrfToken token) {
-				return token;
-			}
-
-			Object tokenAttribute = request.getAttribute(CsrfToken.class.getName());
-			if (tokenAttribute instanceof CsrfToken token) {
-				return token;
-			}
-
-			return maskedSessionToken(request, response, repository);
-		}
 	}
 
 }
