@@ -6,20 +6,18 @@
 # separate terms of service, privacy policy, and support
 # documentation.
 
-name: Chrome FAQ attachment and database recovery
+name: Compare database rows before and after the FAQ scenario
 
 on:
   push:
-    branches: [ "test/common-boot4-attachments" ]
-  pull_request:
-    branches: [ "test/common-boot4-attachments" ]
+    branches: [ "test/common-boot4-faq-counts" ]
 
 permissions:
   contents: read
 
 jobs:
   build:
-
+    name: ${{ matrix.scenario.label }} (${{ matrix.db }})
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -27,13 +25,19 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        java: [17, 21, 25]
-        boot: ['4.1.4', '4.2.1']
+        java: [17]
+        boot: ['4.2.1']
         db: [mysql, postgres, maria]
+        scenario:
+          - label: baseline
+            ref: 889b8be5557c8eb5b22d2ef5f9e7f22ff2944a1e
+          - label: faq
+            ref: 7962c0ac00bda09df4f6be15541dcdf4bdc0b34d
 
     steps:
     - uses: actions/checkout@v7
       with:
+        ref: ${{ matrix.scenario.ref }}
         path: egovframe-common-components
         persist-credentials: false
     - uses: actions/checkout@v7
@@ -91,7 +95,7 @@ jobs:
         mv ../previous/target/egovframe-template-common-components-5.1.0.war "$RUNNER_TEMP/previous.war"
         mvn -B -ntp -s .github/security7/rollback-settings.xml \
           -f .github/security7/rollback.xml -DfailIfNoTests=true clean package
-    - name: Verify JUnit, Chrome roles, FAQ uploads and file recovery on ${{ matrix.db }}
+    - name: Capture ${{ matrix.scenario.label }} counts after candidate shutdown on ${{ matrix.db }}
       env:
         TOMCAT_JDK: ${{ matrix.java }}
         PREVIOUS_WAR: ${{ runner.temp }}/previous.war
@@ -100,11 +104,21 @@ jobs:
         sha256sum "$PREVIOUS_WAR" "$ROLLBACK_WAR" \
           ../rollback-runtime/Foundation/org.egovframe.rte.fdl.security/target/egovframe-rte-fdl-security-5.1.0.jar \
           > "$RUNNER_TEMP/rollback.sha256"
-        bash .github/security7/tomcat.sh '${{ matrix.db }}' '${{ matrix.boot }}'
+        # 두 고정 커밋에서 같은 지점에 읽기 전용 집계만 추가합니다.
+        cat > "$RUNNER_TEMP/counts.sh" <<'SH'
+        cp "$stage/source.counts" target/ops/source.counts
+        "${client[@]}" > target/ops/methods.counts <<'SQL'
+        SELECT CONCAT(COALESCE(METHOD_NM, '-'), '|', COUNT(*))
+        FROM COMTNSYSLOG GROUP BY METHOD_NM ORDER BY METHOD_NM;
+        SQL
+        SH
+        test "$(grep -cx 'snapshot source' .github/security7/tomcat.sh)" = 1
+        sed "/^snapshot source$/r $RUNNER_TEMP/counts.sh" .github/security7/tomcat.sh > "$RUNNER_TEMP/compare.sh"
+        bash "$RUNNER_TEMP/compare.sh" '${{ matrix.db }}' '${{ matrix.boot }}'
         sha256sum --check "$RUNNER_TEMP/rollback.sha256"
     - uses: actions/upload-artifact@v4
       with:
-        name: tests-${{ matrix.java }}-${{ matrix.boot }}-${{ matrix.db }}
+        name: tests-${{ matrix.scenario.label }}-${{ matrix.db }}
         path: |
           egovframe-common-components/target/common-tests.txt
           egovframe-common-components/target/rollback-tests.txt
@@ -120,14 +134,35 @@ jobs:
     - uses: actions/download-artifact@v4
       with:
         pattern: tests-*
-    - name: Compare common and reactor JUnit IDs across all 18 builds
+    - name: Compare JUnit IDs, recovery counts and log methods
+      shell: python
       run: |
-        for java in 17 21 25; do
-          for boot in 4.1.4 4.2.1; do
-            for db in mysql postgres maria; do
-              for file in common-tests.txt tests.txt rollback-tests.txt; do
-                diff -u "tests-17-4.1.4-mysql/$file" "tests-$java-$boot-$db/$file"
-              done
-            done
-          done
-        done
+        import hashlib
+        import json
+        from pathlib import Path
+
+        def counts(path, sep):
+            return {k: int(v) for k, v in (line.rsplit(sep, 1) for line in path.read_text().splitlines())}
+
+        def changes(before, after):
+            return {key: [before.get(key, 0), after.get(key, 0)] for key in sorted(before.keys() | after.keys())
+                    if before.get(key, 0) != after.get(key, 0)}
+
+        for db in ('mysql', 'postgres', 'maria'):
+            tables, methods = [], []
+            for label in ('baseline', 'faq'):
+                root = Path(f'tests-{label}-{db}')
+                for name in ('common-tests.txt', 'tests.txt', 'rollback-tests.txt'):
+                    assert (root / name).read_bytes() == (Path('tests-baseline-mysql') / name).read_bytes()
+                report = json.loads((root / 'ops/recovery.json').read_text())
+                source = root / 'ops/source.counts'
+                assert hashlib.sha256(source.read_bytes()).hexdigest() == report['counts_sha256']
+                rows = {name.upper(): n for name, n in counts(source, ' ').items()}
+                logs = counts(root / 'ops/methods.counts', '|')
+                assert len(rows) == report['tables'] == 183 and sum(rows.values()) == report['rows']
+                assert sum(logs.values()) == rows['COMTNSYSLOG']
+                tables.append(rows)
+                methods.append(logs)
+            assert tables[0].keys() == tables[1].keys()
+            print(db, 'table counts:', changes(*tables))
+            print(db, 'method counts:', changes(*methods))
