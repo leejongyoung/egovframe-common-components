@@ -1,0 +1,38 @@
+name: X RestClient WAR contracts
+on:
+  push:
+    branches: [test/spring7-consumer-contracts]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  contracts:
+    if: github.repository == 'leejongyoung/egovframe-common-components'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        java: ['17', '21', '25']
+        boot: ['4.1.4', '4.2.1']
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          path: egovframe-common-components
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          repository: leejongyoung/egovframe-runtime
+          ref: b033e1ff9e2c4bd3bc8d1f30d765c50d9287d3f7
+          path: egovframe-runtime
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+          cache: maven
+      - run: python3 egovframe-common-components/.github/security7/verify_x.py '${{ matrix.boot }}'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: x-war-${{ matrix.boot }}-jdk-${{ matrix.java }}
+          path: egovframe-common-components/target/consumer-x.xml
+          if-no-files-found: error
