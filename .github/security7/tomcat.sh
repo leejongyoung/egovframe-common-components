@@ -190,6 +190,19 @@ fi
 snapshot restored
 cmp "$stage/source.counts" "$stage/restored.counts"
 cmp "$stage/source.memo" "$stage/restored.memo"
+# 이전 WAR 자체와 전환 전 기동은 그대로 두고, 복귀용 임시 배포본의 FDL만 교체합니다.
+if [[ -n ${ROLLBACK_FDL:-} ]]; then
+  fdl="$stage/previous/WEB-INF/lib/egovframe-rte-fdl-security-5.1.0.jar"
+  test -s "$fdl"
+  test -s "$ROLLBACK_FDL"
+  if cmp -s "$ROLLBACK_FDL" "$fdl"; then
+    echo '복귀용 FDL과 기존 배포본이 동일합니다.' >&2
+    exit 1
+  fi
+  cp "$ROLLBACK_FDL" "$fdl"
+  cmp "$ROLLBACK_FDL" "$fdl"
+  echo 'Restored Spring 6 WAR: FDL Security correction applied'
+fi
 start "$stage/previous" ROOT 200 'id="loginForm"' restored
 snapshot written
 client=("${original_client[@]}")

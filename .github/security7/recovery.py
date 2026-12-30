@@ -1,5 +1,6 @@
 """Chrome에서 읽은 메모 ID와 쓰기 중지 후의 DB 대조 결과를 기록합니다."""
 import hashlib
+import os
 import json
 from pathlib import Path
 import sys
@@ -33,6 +34,15 @@ for key in ('logins', 'afterLogout'):
 for current, restored in zip(policies['candidate']['stages'], policies['restored']['stages'], strict=True):
     if restored.pop('original') != ['ROLE_ADMIN'] or restored != current:
         raise SystemExit(f"복귀 후 권한 검증 결과 불일치: {current['stage']}")
+fdl = stage / 'previous/WEB-INF/lib/egovframe-rte-fdl-security-5.1.0.jar'
+if os.environ.get('ROLLBACK_FDL'):
+    from verify import test_ids
+
+    module = Path(os.environ['ROLLBACK_FDL']).resolve().parents[1]
+    cases = test_ids(module, 43)
+    if not any(case.endswith('SecuredObjectServiceImplTest#interleavedRowsKeepBothRolesAtTheFirstUrl') for case in cases):
+        raise SystemExit('복귀용 FDL의 비연속 권한 회귀 검사가 누락됐습니다.')
+    Path('target/rollback-tests.txt').write_text(''.join(t + '\n' for t in sorted(cases)), encoding='utf-8')
 rows = (stage / 'source.counts').read_bytes()
 result = {
     'db': report['db'],
@@ -43,6 +53,8 @@ result = {
     'member_memos': counts,
     'ci_main_roles': roles,
     'policy_phases': list(policies),
+    'rollback_fdl': 'corrected' if os.environ.get('ROLLBACK_FDL') else 'stock',
+    'rollback_fdl_sha256': hashlib.sha256(fdl.read_bytes()).hexdigest(),
 }
 (ops / 'recovery.json').write_text(json.dumps(result) + '\n')
 print('Recovery:', json.dumps(result))

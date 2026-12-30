@@ -114,6 +114,15 @@ MySQL 8.0.46, PostgreSQL 17.6, MariaDB 11.4.14 각각 저장소의 DDL·DML로 �
 
 메모와 복귀까지 검사하려면 별도 사본의 `ee591d2d971d474f2591de7c50c9179f7feb43f4`에서 `mvn -B -ntp -DskipTests package`로 이전 WAR를 준비합니다. 위 실행 예시에서 `PREVIOUS_WAR`에 해당 WAR의 절대 경로를 내보낸 뒤 DB와 Boot 두 인수를 모두 지정하세요.
 
+**복귀본 구분:** 이전 WAR 그대로 복귀하면 [MariaDB에서 권한 등록 후에도 403이 유지된 사례](https://github.com/leejongyoung/egovframe-common-components/actions/runs/52824382822)가 있습니다. 이 브랜치의 CI는 전환 전에는 원래 WAR를 사용하고 복귀 시에만 임시 배포본에 [runtime PR #527](https://github.com/eGovFramework/egovframe-runtime/pull/527)의 Spring 6용 FDL Security를 적용합니다. 원래 WAR나 로컬 Maven 저장소의 5.1.0 배포본은 변경하지 않습니다. 별도 `../rollback-runtime` 사본에서 아래처럼 준비하세요. `ROLLBACK_FDL`을 지정하지 않으면 기존 배포본으로 검사합니다.
+
+```sh
+git -C ../rollback-runtime switch --detach 558ebc7f2e4cf68d62e5cbe52cc8954a2da63db4
+fdl=../rollback-runtime/Foundation/org.egovframe.rte.fdl.security
+mvn -B -ntp -f "$fdl/pom.xml" -DfailIfNoTests=true clean package
+export ROLLBACK_FDL="$fdl/target/egovframe-rte-fdl-security-5.1.0.jar"
+```
+
 백업을 새 DB에 복원한 뒤 이전 WAR에서 권한관리와 로그아웃 분리를 다시 검증합니다. 백업에 포함된 관리자와 두 회원의 계정을 다시 만들지 않고 새 Chrome 환경에서 각각 한 번 로그인합니다. 복원본에 회원 권한을 등록한 동안에도 원본 DB에는 관리자 권한만 남아야 합니다. 권한 해제와 한 회원의 로그아웃까지 마치면 최신 WAR와 복귀한 WAR의 결과를 대조합니다. `target/chrome/restored`에서 복귀 후 화면과 결과를 확인할 수 있습니다. 서버 재시작 전 세션의 승계 여부를 검사하는 절차는 아닙니다.
 
 전환 직전에 Tomcat을 중지하고 논리 백업을 만듭니다. 현재 WAR의 쓰기까지 포함한 두 번째 백업을 새 DB에 복원해 테이블별 행 수와 메모 전체 내용을 대조합니다. 복귀 후에는 기존 두 메모 조회와 새 메모 등록, 원본 불변을 확인합니다. 복원 전후와 복귀 후 쓰기를 마친 시점에 원본과 복원본 모두 `ci-main`에 `ROLE_ADMIN`만 남아야 합니다. `target/ops`에는 결과와 화면만 남깁니다. 임시 비밀번호·키·백업은 업로드하지 않습니다.
