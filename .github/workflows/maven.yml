@@ -6,13 +6,13 @@
 # separate terms of service, privacy policy, and support
 # documentation.
 
-name: Chrome recovery with a Maven-packaged Spring 6 WAR
+name: Chrome recovery with packaged JSP 1420 and FDL 527
 
 on:
   push:
-    branches: [ "integration/security7-packaged-rollback" ]
+    branches: [ "test/common-boot4-packaged-rollback" ]
   pull_request:
-    branches: [ "integration/security7-packaged-rollback" ]
+    branches: [ "test/common-boot4-packaged-rollback" ]
 
 permissions:
   contents: read
@@ -81,8 +81,12 @@ jobs:
         google-chrome --version
         npm install --no-save --no-package-lock --ignore-scripts playwright-core@1.66.1
         sudo apt-get install -y --no-install-recommends fonts-noto-cjk
-    - name: Package the original WAR and build the rollback WAR with runtime PR 527
+    - name: Package both Spring 6 WARs with JSP 1420 and include FDL 527 only for rollback
       run: |
+        for jsp in cmm/EgovUnitContent.jsp uat/uia/EgovLoginUsr.jsp; do
+          jsp_file="src/main/webapp/WEB-INF/jsp/egovframework/com/$jsp"
+          cp "$jsp_file" "../previous/$jsp_file"
+        done
         mvn -B -ntp -f ../previous/pom.xml -DskipTests clean package
         mv ../previous/target/egovframe-template-common-components-5.1.0.war "$RUNNER_TEMP/previous.war"
         mvn -B -ntp -s .github/security7/rollback-settings.xml \

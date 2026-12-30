@@ -124,16 +124,8 @@ try {
   await second.page.screenshot({ path: `${out}/still-signed-in.png` });
   const logins = [admin, first, second].map(session => session.logins);
   assert.deepEqual(logins, [1, 1, 1]);
-  // 이전 WAR의 단독 로그인과 본문(메인 주소의 내부 전달 포함)에서만 #1419를 재현합니다.
-  const legacyPages = errors.map(error => {
-    const path = error.stack?.match(/\/(uat\/uia\/egovLoginUsr|EgovContent|uat\/uia\/actionMain)\.do:\d+:\d+/)?.[1];
-    if (!restored || !path || !error.message.includes("reading 'location'")) throw error;
-    return path;
-  });
-  if (restored) {
-    assert.deepEqual([...new Set(legacyPages)].sort(), ['EgovContent', 'uat/uia/actionMain', 'uat/uia/egovLoginUsr']);
-  }
-  const report = { db, phase, chrome: browser.version(), stages, logins, legacyPages, afterLogout: {
+  if (errors.length) throw errors[0];
+  const report = { db, phase, chrome: browser.version(), stages, logins, pageErrors: errors.length, afterLogout: {
     first: new URL(denied.url()).pathname, second: second.user, admin: new URL(admin.page.url()).pathname,
   } };
   writeFileSync(`${out}/policy.json`, JSON.stringify(report) + '\n');

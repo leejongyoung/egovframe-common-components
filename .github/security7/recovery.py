@@ -14,21 +14,31 @@ def digest(path):
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
-def deployed_libs(war, root):
+# 공통컴포넌트 PR #1420 (5319302f6d)의 두 JSP를 원문 기준으로 확인합니다.
+JSPS = {
+    'WEB-INF/jsp/egovframework/com/cmm/EgovUnitContent.jsp': '67aa9c5c37e7d8ec67f9b997a1160e87855069d217417e6d3029cef3f061793f',
+    'WEB-INF/jsp/egovframework/com/uat/uia/EgovLoginUsr.jsp': 'd1d9a587873703059c312537967ce759c0983966e8a6a4db3f2cc3f09da7d44e',
+}
+
+
+def verify_spring6(war, root):
+    entries = {}
     with ZipFile(war) as archive:
-        libs = {}
         for entry in archive.infolist():
-            if not entry.filename.startswith('WEB-INF/lib/') or entry.is_dir():
+            if entry.is_dir():
                 continue
-            if entry.filename in libs:
-                raise SystemExit(f'{war.name}: 중복 라이브러리 {entry.filename}')
+            if entry.filename in entries:
+                raise SystemExit(f'{war.name}: 중복 파일 {entry.filename}')
             with archive.open(entry) as stream:
-                libs[entry.filename] = hashlib.file_digest(stream, 'sha256').hexdigest()
+                entries[entry.filename] = hashlib.file_digest(stream, 'sha256').hexdigest()
+    for path, expected in JSPS.items():
+        if entries.get(path) != expected or digest(root / path) != expected:
+            raise SystemExit(f'{war.name}: 내장 또는 배포 JSP가 PR #1420과 다릅니다: {path}')
     deployed = {p.relative_to(root).as_posix(): digest(p)
                 for p in (root / 'WEB-INF/lib').rglob('*') if p.is_file()}
-    if deployed != libs:
+    if deployed != {k: v for k, v in entries.items() if k.startswith('WEB-INF/lib/')}:
         raise SystemExit(f'{war.name}: WAR와 Tomcat 배포본의 라이브러리가 다릅니다.')
-    return libs
+    return entries
 
 stage = Path(sys.argv[1])
 ops = Path('target/ops')
@@ -62,13 +72,19 @@ for current, restored in zip(policies['candidate']['stages'], policies['restored
 
 previous = Path(os.environ['PREVIOUS_WAR'])
 rollback = Path(os.environ['ROLLBACK_WAR'])
-stock = deployed_libs(previous, stage / 'previous')
-packaged = deployed_libs(rollback, stage / 'restored')
+for path, expected in JSPS.items():
+    if digest(stage / 'ROOT' / path) != expected:
+        raise SystemExit(f'최신 배포본의 JSP가 PR #1420과 다릅니다: {path}')
+stock = verify_spring6(previous, stage / 'previous')
+packaged = verify_spring6(rollback, stage / 'restored')
 module = COMMON.parent / 'rollback-runtime/Foundation/org.egovframe.rte.fdl.security'
 jar = module / 'target/egovframe-rte-fdl-security-5.1.0.jar'
 fdl = f'WEB-INF/lib/{jar.name}'
-if stock.keys() != packaged.keys() or {k for k in stock if stock[k] != packaged[k]} != {fdl}:
-    raise SystemExit('전환 전 WAR와 복귀 WAR의 라이브러리 차이는 FDL Security 하나여야 합니다.')
+if stock.keys() != packaged.keys():
+    raise SystemExit(f'두 WAR의 파일 목록이 다릅니다: {stock.keys() ^ packaged.keys()}')
+changed = [k for k in stock if stock[k] != packaged[k]]
+if changed != [fdl]:
+    raise SystemExit(f'두 WAR의 파일 차이는 FDL Security 하나여야 합니다: {changed}')
 if packaged[fdl] != digest(jar):
     raise SystemExit('복귀 WAR에 리액터에서 빌드한 FDL Security가 포함되지 않았습니다.')
 cases = test_ids(module, 43)
@@ -87,7 +103,10 @@ result = {
     'policy_phases': list(policies),
     'previous_war_sha256': digest(previous),
     'rollback_war_sha256': digest(rollback),
-    'verified_libraries': len(packaged),
+    'verified_libraries': sum(k.startswith('WEB-INF/lib/') for k in packaged),
+    'verified_war_files': len(packaged),
+    'changed_war_files': changed,
+    'jsp_sha256': {path: packaged[path] for path in JSPS},
     'previous_fdl_sha256': stock[fdl],
     'rollback_fdl': 'packaged',
     'rollback_fdl_sha256': packaged[fdl],
