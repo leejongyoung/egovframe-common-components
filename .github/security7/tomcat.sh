@@ -2,6 +2,10 @@
 # 빌드한 WAR는 유지하고 각 DB에 연결할 임시 배포본만 구성합니다.
 set -euo pipefail
 : "${TOMCAT_JDK:?Set TOMCAT_JDK to the build JDK major version}"
+if [[ -n ${PREVIOUS_WAR:-} || -n ${ROLLBACK_WAR:-} ]]; then
+  : "${PREVIOUS_WAR:?Set PREVIOUS_WAR to the original Spring 6 WAR}"
+  : "${ROLLBACK_WAR:?Set ROLLBACK_WAR to the Maven-packaged rollback WAR}"
+fi
 war="$PWD/target/egovframe-template-common-components-5.1.0.war"
 stage=$(mktemp -d)
 server=
@@ -130,13 +134,16 @@ if [[ -z ${PREVIOUS_WAR:-} ]]; then
   exit 0
 fi
 
-# 두 WAR는 같은 키와 DB 설정을 사용하고 실행 중인 Tomcat은 한 번에 하나만 둡니다.
+# 각 WAR를 새 디렉터리에 풀고 실행별 DB 설정과 키만 공유합니다.
+prepare_spring6() {
+  local dest="$2/WEB-INF/classes/egovframework/egovProps"
+  unzip -q "$1" -d "$2"
+  test -f "$2/WEB-INF/lib/spring-core-6.2.19-egov.2.jar"
+  cp "$props" "$dest/"
+  cp "$(dirname "$props")/conf/egov-crypto-config.properties" "$dest/conf/"
+}
 mkdir -p target/ops
-unzip -q "$PREVIOUS_WAR" -d "$stage/previous"
-test -f "$stage/previous/WEB-INF/lib/spring-core-6.2.19-egov.2.jar"
-old_props="$stage/previous/WEB-INF/classes/egovframework/egovProps"
-cp "$props" "$old_props/"
-cp "$(dirname "$props")/conf/egov-crypto-config.properties" "$old_props/conf/"
+prepare_spring6 "$PREVIOUS_WAR" "$stage/previous"
 python3 .github/security7/tomcat.py --browser-member "${client[@]}" > "$stage/member.json"
 
 backup() {
@@ -190,20 +197,8 @@ fi
 snapshot restored
 cmp "$stage/source.counts" "$stage/restored.counts"
 cmp "$stage/source.memo" "$stage/restored.memo"
-# 이전 WAR 자체와 전환 전 기동은 그대로 두고, 복귀용 임시 배포본의 FDL만 교체합니다.
-if [[ -n ${ROLLBACK_FDL:-} ]]; then
-  fdl="$stage/previous/WEB-INF/lib/egovframe-rte-fdl-security-5.1.0.jar"
-  test -s "$fdl"
-  test -s "$ROLLBACK_FDL"
-  if cmp -s "$ROLLBACK_FDL" "$fdl"; then
-    echo '복귀용 FDL과 기존 배포본이 동일합니다.' >&2
-    exit 1
-  fi
-  cp "$ROLLBACK_FDL" "$fdl"
-  cmp "$ROLLBACK_FDL" "$fdl"
-  echo 'Restored Spring 6 WAR: FDL Security correction applied'
-fi
-start "$stage/previous" ROOT 200 'id="loginForm"' restored
+prepare_spring6 "$ROLLBACK_WAR" "$stage/restored"
+start "$stage/restored" ROOT 200 'id="loginForm"' restored
 snapshot written
 client=("${original_client[@]}")
 snapshot unchanged

@@ -1,0 +1,12 @@
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+    <modelVersion>4.0.0</modelVersion>
+    <groupId>egovframework.verification</groupId>
+    <artifactId>rollback-reactor</artifactId>
+    <version>1.0</version>
+    <packaging>pom</packaging>
+    <!-- 같은 5.1.0 좌표를 로컬 저장소에 설치하지 않고 이 빌드에서만 연결합니다. -->
+    <modules>
+        <module>../../../rollback-runtime/Foundation/org.egovframe.rte.fdl.security</module>
+        <module>../../../previous</module>
+    </modules>
+</project>

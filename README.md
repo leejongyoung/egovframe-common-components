@@ -108,21 +108,26 @@ MySQL 8.0.46, PostgreSQL 17.6, MariaDB 11.4.14 각각 저장소의 DDL·DML로 �
 
 최신 WAR에서 관리자와 두 일반회원이 별도 Chrome 환경으로 한 번씩 로그인합니다. 관리자가 권한관리 화면에서 `ROLE_USER`의 `ci-main`을 등록했다 해제하면 두 회원 모두 재로그인 없이 `403 → 200 → 403`으로 바뀌어야 합니다. 매 단계에서 화면·DB·두 회원의 응답과 별도 관리자 전용 주소의 403을 확인합니다. 한 회원이 로그아웃한 뒤에도 다른 회원과 관리자의 로그인이 유지돼야 합니다. 결과는 `target/chrome`에 저장합니다.
 
-이 브랜치의 CI는 앞선 18개 조합마다 Spring 6.2.19-egov.2 이전 WAR → 현재 WAR → 별도 컨테이너에 복원한 DB와 이전 WAR 순으로 기동합니다. Chrome에서 일반회원의 로그인·한글 메모 등록·검색·상세 조회·로그아웃을 진행하고 현재 WAR에서는 프레임 메뉴와 재로그인도 확인합니다.
+이 브랜치의 CI는 앞선 18개 조합마다 Spring 6.2.19-egov.2 이전 WAR → 현재 WAR → 별도 컨테이너에 복원한 DB와 Spring 6 복귀용 WAR 순으로 기동합니다. Chrome에서 일반회원의 로그인·한글 메모 등록·검색·상세 조회·로그아웃을 진행하고 현재 WAR에서는 프레임 메뉴와 재로그인도 확인합니다.
 
 고정한 이전 WAR에서는 단독 로그인과 로그인 직후 본문의 프레임 예외([#1419](https://github.com/eGovFramework/egovframe-common-components/issues/1419))도 따로 재현해 기록합니다. 현재 WAR의 단독·프레임 화면에서는 JavaScript 예외가 한 건이라도 있으면 실패합니다.
 
-메모와 복귀까지 검사하려면 별도 사본의 `ee591d2d971d474f2591de7c50c9179f7feb43f4`에서 `mvn -B -ntp -DskipTests package`로 이전 WAR를 준비합니다. 위 실행 예시에서 `PREVIOUS_WAR`에 해당 WAR의 절대 경로를 내보낸 뒤 DB와 Boot 두 인수를 모두 지정하세요.
-
-**복귀본 구분:** 이전 WAR 그대로 복귀하면 [MariaDB에서 권한 등록 후에도 403이 유지된 사례](https://github.com/leejongyoung/egovframe-common-components/actions/runs/52824382822)가 있습니다. 이 브랜치의 CI는 전환 전에는 원래 WAR를 사용하고 복귀 시에만 임시 배포본에 [runtime PR #527](https://github.com/eGovFramework/egovframe-runtime/pull/527)의 Spring 6용 FDL Security를 적용합니다. 원래 WAR나 로컬 Maven 저장소의 5.1.0 배포본은 변경하지 않습니다. 별도 `../rollback-runtime` 사본에서 아래처럼 준비하세요. `ROLLBACK_FDL`을 지정하지 않으면 기존 배포본으로 검사합니다.
+**복귀본 준비:** [기존 WAR로 복귀했을 때 MariaDB에서 권한 등록 후에도 403이 유지된 사례](https://github.com/leejongyoung/egovframe-common-components/actions/runs/52824382822)가 있습니다. 같은 공통컴포넌트 소스로 전환 전 WAR를 먼저 만들고, [runtime PR #527](https://github.com/eGovFramework/egovframe-runtime/pull/527)의 Spring 6용 FDL Security와 함께 Maven에서 복귀용 WAR를 새로 빌드합니다. 로컬 저장소의 5.1.0 배포본을 덮어쓰지 않습니다. 위 준비 절차에 더해 Python 3.11 이상과 아래 별도 사본을 사용하세요.
 
 ```sh
+git clone https://github.com/leejongyoung/egovframe-common-components.git ../previous
+git -C ../previous switch --detach ee591d2d971d474f2591de7c50c9179f7feb43f4
 git clone --branch fix/security-interleaved-roles https://github.com/leejongyoung/egovframe-runtime.git ../rollback-runtime
 git -C ../rollback-runtime switch --detach 558ebc7f2e4cf68d62e5cbe52cc8954a2da63db4
-fdl=../rollback-runtime/Foundation/org.egovframe.rte.fdl.security
-mvn -B -ntp -s .github/security7/rollback-settings.xml -f "$fdl/pom.xml" -DfailIfNoTests=true clean package
-export ROLLBACK_FDL="$fdl/target/egovframe-rte-fdl-security-5.1.0.jar"
+export PREVIOUS_WAR="$(mktemp -d)/previous.war"
+export ROLLBACK_WAR="$PWD/../previous/target/egovframe-template-common-components-5.1.0.war"
+mvn -B -ntp -f ../previous/pom.xml -DskipTests clean package
+mv "$ROLLBACK_WAR" "$PREVIOUS_WAR"
+mvn -B -ntp -s .github/security7/rollback-settings.xml -f .github/security7/rollback.xml -DfailIfNoTests=true clean package
+bash .github/security7/tomcat.sh maria 4.2.1
 ```
+
+복귀 시에는 새 WAR를 별도 경로에 풀어 DB 설정과 키만 적용하고 Tomcat에서 읽기 전용으로 사용합니다. JAR는 교체하지 않습니다. 두 WAR의 `WEB-INF/lib` 차이가 FDL Security 한 개뿐인지, 각 WAR와 실제 배포본의 전체 라이브러리가 같은지 검사합니다. `target/ops/recovery.json`에서 두 WAR와 FDL의 SHA-256 및 대조한 라이브러리 수를 확인할 수 있습니다.
 
 백업을 새 DB에 복원한 뒤 이전 WAR에서 권한관리와 로그아웃 분리를 다시 검증합니다. 백업에 포함된 관리자와 두 회원의 계정을 다시 만들지 않고 새 Chrome 환경에서 각각 한 번 로그인합니다. 복원본에 회원 권한을 등록한 동안에도 원본 DB에는 관리자 권한만 남아야 합니다. 권한 해제와 한 회원의 로그아웃까지 마치면 최신 WAR와 복귀한 WAR의 결과를 대조합니다. `target/chrome/restored`에서 복귀 후 화면과 결과를 확인할 수 있습니다. 서버 재시작 전 세션의 승계 여부를 검사하는 절차는 아닙니다.
 
