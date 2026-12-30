@@ -2,6 +2,7 @@
 import base64
 import hashlib
 from http.cookiejar import CookieJar
+import json
 import re
 import secrets
 import ssl
@@ -49,8 +50,8 @@ def database(sql):
                           text=True, check=True).stdout.strip()
 
 
-def member(name, tls, role='ROLE_USER'):
-    password = secrets.token_hex(12)
+def create_member(name, role):
+    password = secrets.token_hex(10)  # 로그인 폼의 비밀번호 입력 상한은 20자입니다.
     digest = hashlib.sha256((name + password).encode()).digest()
     # CHAR(20) 회원 키와 VARCHAR(20) 권한 키를 DB의 공백 처리와 무관하게 일치시킵니다.
     member_id = name.ljust(20, '0')
@@ -62,6 +63,11 @@ def member(name, tls, role='ROLE_USER'):
                 '02', 'P', '0000', '0000', '0000', '{member_id}', 'N', 0, CURRENT_TIMESTAMP);
         INSERT INTO COMTNEMPLYRSCRTYESTBS VALUES ('{member_id}', 'GNR', '{role}');
     """)
+    return password
+
+
+def member(name, tls, role='ROLE_USER'):
+    password = create_member(name, role)
     client = build_opener(HTTPSHandler(context=tls), HTTPCookieProcessor(CookieJar()), NoRedirect())
     token = csrf(request(client, LOGIN, 200))
     request(client, '/uat/uia/actionLogin.do', 302, redirect=CONTENT,
@@ -114,7 +120,12 @@ def main():
     content(second, 'ciMemberTwo')
     print('Tomcat: JSON 401, login redirect, member 403, CSRF 403 and isolated logout passed')
 
+    accounts = [{'user': user, 'password': create_member(user, role)} for user, role in (
+        ('ciChromeAdmin', 'ROLE_ADMIN'), ('ciChromeOne', 'ROLE_USER'), ('ciChromeTwo', 'ROLE_USER'))]
+    subprocess.run(['node', '.github/security7/chrome-policy.mjs', BASE_URL, DB, SPKI, *DB_CLIENT],
+                   input=json.dumps(accounts), text=True, check=True)
+
 
 if __name__ == '__main__':
-    CERTIFICATE, BASE_URL, *DB_CLIENT = sys.argv[1:]
+    CERTIFICATE, BASE_URL, DB, SPKI, *DB_CLIENT = sys.argv[1:]
     main()

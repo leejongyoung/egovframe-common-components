@@ -32,7 +32,9 @@ start() {
       echo "Login JSP: HTTP $code"
       if [[ $code == 200 ]]; then
         grep -Fq '/uat/uia/actionLogin.do' "$stage/page"
-        python3 .github/security7/tomcat.py "$stage/tls/server.crt" "$url" "${client[@]}"
+        spki=$(openssl x509 -in "$stage/tls/server.crt" -pubkey -noout |
+          openssl pkey -pubin -outform der | openssl dgst -sha256 -binary | openssl base64 -A)
+        python3 .github/security7/tomcat.py "$stage/tls/server.crt" "$url" "$db" "$spki" "${client[@]}"
       fi
       docker rm -f "$server" >/dev/null
       server=
@@ -45,8 +47,9 @@ start() {
 }
 
 # JUnit은 루프백 임시 포트로, Tomcat은 같은 네트워크의 DB로 접속합니다.
+db=$1
 port=3306
-case "$1" in
+case "$db" in
   mysql)
     fixture=$(docker run -d -p 127.0.0.1::8080 -p "127.0.0.1::$port" \
       -e MYSQL_RANDOM_ROOT_PASSWORD=yes -e MYSQL_DATABASE=com -e MYSQL_USER=com -e MYSQL_PASSWORD=com01 \

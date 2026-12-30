@@ -79,12 +79,13 @@ egovframe-template-common-components
 | 빌드 | Maven (결과물 `target/egovframe-template-common-components-5.1.0.war`) |
 
 이 포크는 공식 지원 조합이 아닌 전환 검증용입니다. 기존 XML 설정과 외장 Tomcat WAR 배포 방식을 유지합니다.
-JDK, Maven, Python 3, Docker, LibreOffice와 `pdftotext`가 필요합니다.
+JDK, Maven, Python 3, Docker, LibreOffice, `pdftotext`, Google Chrome, 한글 글꼴과 Node.js 20 이상이 필요합니다.
 이 브랜치에서는 일반 `mvn package`나 기존 Dockerfile 대신 아래 통합 빌드를 사용하세요. 공개 5.1.0과 보안 이행판은 Maven 좌표가 같지만 서로 다른 바이너리입니다. 공통컴포넌트와 나란히 별도의 `egovframe-runtime` 사본을 준비하고, 해당 커밋의 FDL과 WAR를 한 번에 빌드합니다. `mvn install`로 로컬 저장소의 배포본을 덮어쓰지 않습니다.
 
 ```sh
 git clone --branch integration/security7-starters https://github.com/leejongyoung/egovframe-runtime.git ../egovframe-runtime
 git -C ../egovframe-runtime switch --detach 5a5b4615d9e6cfab82220f1897c45287cc986ef3
+npm install --no-save --no-package-lock --ignore-scripts playwright-core@1.66.1
 export TOMCAT_JDK=17
 for boot in 4.1.4 4.2.1; do
   for db in mysql postgres maria; do
@@ -102,6 +103,8 @@ JDK 17·21·25 모두 Java 17을 대상으로 컴파일합니다. `JAVA_HOME`, `
 MySQL 8.0.46, PostgreSQL 17.6, MariaDB 11.4.14 각각 저장소의 DDL·DML로 임시 DB를 초기화하고 전체 JUnit과 Tomcat HTTPS 검증을 같은 DB에서 실행합니다. 임시 포트는 루프백에만 연결하고 종료 시 컨테이너와 데이터를 폐기합니다. CI는 18개 조합의 공통컴포넌트 테스트 ID와 전체 테스트 ID를 각각 대조합니다.
 
 두 번째 인수인 Boot 버전을 생략하면 기존 WAR의 HTTPS 검증만 실행합니다. 별도로 초기화한 로컬 테스트 DB로 JUnit을 실행할 때는 `python3 .github/security7/verify.py 4.2.1 --db postgres --port 5432`처럼 지정하세요. 기본값은 MySQL입니다.
+
+Chrome 검증에서는 관리자와 두 회원이 각각 독립된 브라우저 환경에서 한 번씩 로그인합니다. 관리자가 권한관리 화면에서 `ROLE_USER`의 `ci-main`을 등록하고 해제합니다. 두 회원은 다시 로그인하지 않고 같은 주소에서 403 → 200 → 403을 받아야 하며, 다른 관리자 전용 주소는 계속 403이어야 합니다. 한 회원이 로그아웃하면 보호된 주소에서 로그인 화면으로 이동하고, 다른 회원과 관리자는 기존 화면에 계속 접근할 수 있어야 합니다. `target/chrome/`에 단계별 화면과 `policy.json`을 저장합니다. 임시 계정의 비밀번호와 세션 쿠키는 저장하지 않습니다.
 
 ## 공통컴포넌트 구동 방법
 
