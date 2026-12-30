@@ -1,33 +1,28 @@
 package egovframework.com.security;
 
 import egovframework.com.security.config.EgovSecurityTestConfig;
-import egovframework.com.security.config.EgovSecurityTestDatasource;
 import egovframework.com.security.userdetails.EgovUserDetailsVO;
+import jakarta.annotation.Resource;
+import jakarta.servlet.Filter;
 import org.egovframe.rte.fdl.security.config.EgovSecurityConfig;
-import egovframework.com.cmm.config.CommonSecurityConfiguration;
 import org.egovframe.rte.fdl.security.userdetails.util.EgovUserDetailsHelper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.extension.ExtendWith;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.context.ApplicationContext;
 import org.springframework.mock.web.MockFilterChain;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.config.BeanIds;
+import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.security.web.FilterInvocation;
-import org.springframework.security.web.access.intercept.FilterInvocationSecurityMetadataSource;
-import org.springframework.security.web.access.intercept.FilterSecurityInterceptor;
-import org.springframework.test.context.ContextConfiguration;
-import org.springframework.test.context.junit.jupiter.SpringExtension;
+import org.springframework.security.core.context.SecurityContextImpl;
+import org.springframework.security.web.context.SecurityContextRepository;
+import org.springframework.test.context.junit.jupiter.web.SpringJUnitWebConfig;
 
-import java.util.Collection;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -35,14 +30,22 @@ import static org.junit.jupiter.api.Assertions.*;
 /**
  * 원본: org.egovframe.rte.fdl.security.EgovSecurityServiceTest
  */
-@ExtendWith(SpringExtension.class)
-@ContextConfiguration(classes = { EgovSecurityTestDatasource.class, CommonSecurityConfiguration.class, EgovSecurityTestConfig.class })
+@SpringJUnitWebConfig(EgovSecurityTestConfig.class)
 public class EgovSecurityServiceTest {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(EgovSecurityServiceTest.class);
 
     @Autowired
-    private ApplicationContext applicationContext;
+    private AuthenticationManager authManager;
+
+    @Autowired
+    private EgovSecurityConfig config;
+
+    @Autowired
+    private SecurityContextRepository contextRepository;
+
+    @Resource(name = "springSecurityFilterChain")
+    private Filter securityFilterChain;
 
     @AfterEach
     public void clear() {
@@ -51,7 +54,6 @@ public class EgovSecurityServiceTest {
 
     @Test
     public void testPropertiesConfigurationLoading() {
-        EgovSecurityConfig config = applicationContext.getBean(EgovSecurityConfig.class);
         assertNotNull(config, "EgovSecurityConfig 빈이 로드되어야 함");
         assertEquals("egovSecurityConfig", config.getId(), "conf 설정 파일에서 id 로드");
         assertEquals("dataSource", config.getDataSource());
@@ -70,19 +72,18 @@ public class EgovSecurityServiceTest {
 
     @Test
     public void testAllowAccessForAuthorizedUser() {
-        AuthenticationManager authManager = (AuthenticationManager) applicationContext.getBean(BeanIds.AUTHENTICATION_MANAGER);
 
         for (String[] cred : new String[][] { { "user", "1" }, { "admin", "1" }, { "jimi", "jimi" }, { "test", "test" }, { "buyer", "buyer" } }) {
             UsernamePasswordAuthenticationToken login = new UsernamePasswordAuthenticationToken(cred[0], cred[1]);
-            SecurityContextHolder.getContext().setAuthentication(authManager.authenticate(login));
-            LOGGER.debug("### EgovSecurityServiceTest.testAllowAccessForAuthorizedUser {}'s password is right!!", cred[0]);
+            Authentication authentication = authManager.authenticate(login);
+            assertTrue(authentication.isAuthenticated());
+            assertEquals(cred[0], authentication.getName());
         }
     }
 
     @Test
     void testRejectAccessForUnauthorizedUser() {
         UsernamePasswordAuthenticationToken login = new UsernamePasswordAuthenticationToken("user", "wrongpw");
-        AuthenticationManager authManager = (AuthenticationManager) applicationContext.getBean(BeanIds.AUTHENTICATION_MANAGER);
 
         assertThrows(BadCredentialsException.class, () -> {
             SecurityContextHolder.getContext().setAuthentication(authManager.authenticate(login));
@@ -91,7 +92,6 @@ public class EgovSecurityServiceTest {
 
     @Test
     public void testLoginUser() {
-        AuthenticationManager authManager = (AuthenticationManager) applicationContext.getBean(BeanIds.AUTHENTICATION_MANAGER);
         SecurityContextHolder.getContext().setAuthentication(
                 authManager.authenticate(new UsernamePasswordAuthenticationToken("user", "1")));
 
@@ -104,7 +104,6 @@ public class EgovSecurityServiceTest {
 
     @Test
     public void testLoginAdmin() {
-        AuthenticationManager authManager = (AuthenticationManager) applicationContext.getBean(BeanIds.AUTHENTICATION_MANAGER);
         SecurityContextHolder.getContext().setAuthentication(
                 authManager.authenticate(new UsernamePasswordAuthenticationToken("admin", "1")));
 
@@ -115,35 +114,22 @@ public class EgovSecurityServiceTest {
     }
 
     @Test
-    public void testAccessRightsForUser() {
-        AuthenticationManager authManager = (AuthenticationManager) applicationContext.getBean(BeanIds.AUTHENTICATION_MANAGER);
-        SecurityContextHolder.getContext().setAuthentication(
-                authManager.authenticate(new UsernamePasswordAuthenticationToken("user", "1")));
-
-        assertTrue(canAccess("/"), "user: / 접근 허용");
-        assertTrue(canAccess("/sample/list"), "user: /sample/list 접근 허용");
-        assertTrue(canAccess("/sample/detail"), "user: /sample/detail 접근 허용");
-        assertFalse(canAccess("/sample/add"), "user: /sample/add 접근 차단");
-        assertFalse(canAccess("/sample/update"), "user: /sample/update 접근 차단");
-        assertFalse(canAccess("/sample/delete"), "user: /sample/delete 접근 차단");
-
-        LOGGER.debug("### user 접근권한 테스트 통과");
+    public void testAccessRightsForUser() throws Exception {
+        Authentication user = authManager.authenticate(new UsernamePasswordAuthenticationToken("user", "1"));
+        for (String path : List.of("/", "/sample/list", "/sample/detail")) {
+            assertAccess(user, path, true);
+        }
+        for (String path : List.of("/sample/add", "/sample/update", "/sample/delete")) {
+            assertAccess(user, path, false);
+        }
     }
 
     @Test
-    public void testAccessRightsForAdmin() {
-        AuthenticationManager authManager = (AuthenticationManager) applicationContext.getBean(BeanIds.AUTHENTICATION_MANAGER);
-        SecurityContextHolder.getContext().setAuthentication(
-                authManager.authenticate(new UsernamePasswordAuthenticationToken("admin", "1")));
-
-        assertTrue(canAccess("/"), "admin: / 접근 허용");
-        assertTrue(canAccess("/sample/list"), "admin: /sample/list 접근 허용");
-        assertTrue(canAccess("/sample/detail"), "admin: /sample/detail 접근 허용");
-        assertTrue(canAccess("/sample/add"), "admin: /sample/add 접근 허용");
-        assertTrue(canAccess("/sample/update"), "admin: /sample/update 접근 허용");
-        assertTrue(canAccess("/sample/delete"), "admin: /sample/delete 접근 허용");
-
-        LOGGER.debug("### admin 접근권한 테스트 통과");
+    public void testAccessRightsForAdmin() throws Exception {
+        Authentication admin = authManager.authenticate(new UsernamePasswordAuthenticationToken("admin", "1"));
+        for (String path : List.of("/", "/sample/list", "/sample/detail", "/sample/add", "/sample/update", "/sample/delete")) {
+            assertAccess(admin, path, true);
+        }
     }
 
     @Test
@@ -152,8 +138,6 @@ public class EgovSecurityServiceTest {
         assertFalse(isAuthenticated.booleanValue());
         EgovUserDetailsVO user = (EgovUserDetailsVO) EgovUserDetailsHelper.getAuthenticatedUser();
         assertNull(user);
-
-        AuthenticationManager authManager = (AuthenticationManager) applicationContext.getBean(BeanIds.AUTHENTICATION_MANAGER);
 
         UsernamePasswordAuthenticationToken login = new UsernamePasswordAuthenticationToken("user", "1");
         SecurityContextHolder.getContext().setAuthentication(authManager.authenticate(login));
@@ -203,7 +187,6 @@ public class EgovSecurityServiceTest {
 
     @Test
     public void testAuthoritiesAndRoleHierarchy() {
-        AuthenticationManager authManager = (AuthenticationManager) applicationContext.getBean(BeanIds.AUTHENTICATION_MANAGER);
 
         UsernamePasswordAuthenticationToken login = new UsernamePasswordAuthenticationToken("user", "1");
         SecurityContextHolder.getContext().setAuthentication(authManager.authenticate(login));
@@ -235,28 +218,24 @@ public class EgovSecurityServiceTest {
         assertTrue(authorities.contains("ROLE_RESTRICTED"));
     }
 
-    private boolean canAccess(String url) {
-        FilterSecurityInterceptor interceptor = applicationContext.getBean("filterSecurityInterceptor", FilterSecurityInterceptor.class);
-        FilterInvocationSecurityMetadataSource metadataSource = interceptor.getSecurityMetadataSource();
+    private void assertAccess(Authentication authentication, String path, boolean allowed) throws Exception {
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/app" + path);
+        request.setContextPath("/app");
+        request.setServletPath(path);
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        contextRepository.saveContext(new SecurityContextImpl(authentication), request, response);
 
-        MockHttpServletRequest request = new MockHttpServletRequest();
-        request.setServletPath(url);
-        FilterInvocation fi = new FilterInvocation(request, new MockHttpServletResponse(), new MockFilterChain());
-        Collection<org.springframework.security.access.ConfigAttribute> attrs = metadataSource.getAttributes(fi);
+        MockFilterChain chain = new MockFilterChain();
+        securityFilterChain.doFilter(request, response, chain);
 
-        if (attrs == null || attrs.isEmpty()) {
-            return true;
+        if (allowed) {
+            assertNotNull(chain.getRequest(), path);
+            assertEquals(200, response.getStatus(), path);
+        } else {
+            assertNull(chain.getRequest(), path);
+            assertEquals(403, response.getStatus(), path);
+            assertEquals(config.getAccessDeniedUrl(), response.getForwardedUrl(), path);
         }
-        List<String> userAuthorities = EgovUserDetailsHelper.getAuthorities();
-        if (userAuthorities == null) {
-            return false;
-        }
-        for (org.springframework.security.access.ConfigAttribute attr : attrs) {
-            String role = attr.getAttribute();
-            if (role != null && userAuthorities.contains(role)) {
-                return true;
-            }
-        }
-        return false;
+        assertNull(SecurityContextHolder.getContext().getAuthentication(), path);
     }
 }

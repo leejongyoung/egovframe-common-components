@@ -2,6 +2,7 @@ package egovframework.com.security.web;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Controller;
 import org.springframework.web.bind.annotation.RequestMapping;
 
@@ -11,6 +12,7 @@ public class CategoryController {
     private static final Logger LOGGER = LoggerFactory.getLogger(CategoryController.class);
 
     @RequestMapping("/sale/listCategory.do")
+    @PreAuthorize("hasRole('USER')")
     public void selectCategoryList() {
         LOGGER.debug("### CategoryController selectCategoryList() ");
     }

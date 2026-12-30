@@ -12,7 +12,6 @@
 		<context:include-filter type="annotation" expression="org.springframework.stereotype.Controller"/>
 		<context:exclude-filter type="annotation" expression="org.springframework.stereotype.Service"/>
 		<context:exclude-filter type="annotation" expression="org.springframework.stereotype.Repository"/>
-		<context:exclude-filter type="assignable" expression="egovframework.com.cmm.config.CommonSecurityConfiguration"/>
 	</context:component-scan>
 
 	<!-- 페이징 렌더러 -->

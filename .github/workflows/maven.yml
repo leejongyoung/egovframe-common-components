@@ -10,14 +10,20 @@ name: Java CI with Maven
 
 on:
   push:
-    branches: [ "main", "ci/**", "build/boot4-common-components" ]
+    branches: [ "build/boot4-common-security7" ]
   pull_request:
-    branches: [ "main" ]
+    branches: [ "build/boot4-common-security7" ]
+
+permissions:
+  contents: read
 
 jobs:
   build:
 
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: egovframe-common-components
     strategy:
       fail-fast: false
       matrix:
@@ -26,12 +32,27 @@ jobs:
 
     steps:
     - uses: actions/checkout@v7
+      with:
+        path: egovframe-common-components
+        persist-credentials: false
+    - uses: actions/checkout@v7
+      with:
+        repository: leejongyoung/egovframe-runtime
+        ref: b033e1ff9e2c4bd3bc8d1f30d765c50d9287d3f7
+        path: egovframe-runtime
+        persist-credentials: false
     - name: Set up JDK ${{ matrix.java }}
       uses: actions/setup-java@v6
       with:
         java-version: ${{ matrix.java }}
         distribution: 'temurin'
         cache: maven
+        cache-dependency-path: |
+          egovframe-common-components/pom.xml
+          egovframe-common-components/.github/security7/pom.xml
+          egovframe-runtime/pom.xml
+          egovframe-runtime/Foundation/org.egovframe.rte.fdl.*/pom.xml
+          egovframe-runtime/Boot/org.egovframe.boot.starter.security/pom.xml
     - name: Install PDF conversion tools
       run: |
         sudo apt-get update
@@ -52,60 +73,42 @@ jobs:
         done
         db < script/ddl/mysql/com_DDL_mysql.sql
         db < script/dml/mysql/com_DML_mysql.sql
-    - name: Build and test
-      run: mvn -B -ntp clean verify -Ptest -DskipTests=false -DfailIfNoTests=true -Dspring-boot.version=${{ matrix.boot }}
-    - name: Check test discovery and WAR dependencies
-      run: |
-        python3 - <<'PY'
-        from pathlib import Path
-        from xml.etree import ElementTree
-        from zipfile import ZipFile
-
-        tests = []
-        for report in Path('target/surefire-reports').glob('TEST-*.xml'):
-            for test in ElementTree.parse(report).iter('testcase'):
-                if any(test.find(tag) is not None for tag in ('skipped', 'failure', 'error')):
-                    raise SystemExit(f"Test did not pass: {test.attrib}")
-                tests.append(test.attrib['classname'] + '#' + test.attrib['name'])
-        if len(tests) < 1338:
-            raise SystemExit(f"Only {len(tests)} tests discovered")
-        print(f"{len(tests)} tests passed")
-        Path('tests.txt').write_text(''.join(t + '\n' for t in sorted(tests)))
-        with ZipFile(next(Path('target').glob('*.war'))) as war:
-            libs = {Path(n).name for n in war.namelist() if n.startswith('WEB-INF/lib/')}
-            for prefix in ('spring-boot-${{ matrix.boot }}.jar', 'spring-webmvc-7.', 'spring-security-core-7.', 'spring-batch-core-6.'):
-                if not any(lib.startswith(prefix) for lib in libs):
-                    raise SystemExit(f"Missing {prefix}")
-            for name in war.namelist():
-                if name.startswith('WEB-INF/classes/') and name.endswith('.class'):
-                    with war.open(name) as f:
-                        if int.from_bytes(f.read(8)[6:], 'big') != 61:
-                            raise SystemExit(f"Not Java 17: {name}")
-        PY
+    - name: Verify security reactor and full consumer WAR
+      run: python3 .github/security7/verify.py '${{ matrix.boot }}'
     - uses: actions/upload-artifact@v4
       with:
         name: tests-${{ matrix.java }}-${{ matrix.boot }}
-        path: tests.txt
+        path: egovframe-common-components/target/tests.txt
+        if-no-files-found: error
     - name: Start the WAR on Tomcat 11 and Java 17
       run: |
-        docker run -d --name common --network host \
-          -v "$PWD/target/egovframe-template-common-components-5.1.0.war:/usr/local/tomcat/webapps/ROOT.war:ro" \
-          tomcat:11.0-jdk17-temurin
-        # 배포 기본 키로는 앱이 직접 반환하는 안내 화면만 열려야 합니다.
-        for attempt in {1..60}; do
-          code=$(curl -s -o page -w '%{http_code}' --max-time 5 http://127.0.0.1:8080/uat/uia/egovLoginUsr.do || true)
-          if [[ $code == 503 ]] && grep -q 'init-crypto-key.sh' page; then
-            exit 0
-          fi
-          sleep 2
-        done
-        docker logs common
-        exit 1
-
-    # Optional: Uploads the full dependency graph to GitHub to improve the quality of Dependabot alerts this repository can receive
-    - name: Update dependency graph
-      if: github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.java == 17 && matrix.boot == '4.1.4'
-      uses: advanced-security/maven-dependency-submission-action@a64327a7329c9939cf675e458452febe1894a70c
+        start() {
+          docker run -d --name common --network host \
+            -v "$1:/usr/local/tomcat/webapps/$2:ro" tomcat:11.0-jdk17-temurin
+          for attempt in {1..60}; do
+            code=$(curl -s -o page -w '%{http_code}' --max-time 5 http://127.0.0.1:8080/uat/uia/egovLoginUsr.do || true)
+            if [[ $code == "$3" ]] && grep -Fq "$4" page; then
+              echo "Login JSP: HTTP $code"
+              docker rm -f common
+              return 0
+            fi
+            sleep 2
+          done
+          docker logs common
+          return 1
+        }
+        war="$PWD/target/egovframe-template-common-components-5.1.0.war"
+        start "$war" ROOT.war 503 init-crypto-key.sh
+        # 원본 WAR와 저장소 설정은 유지하고 임시 배포본에만 키를 생성합니다.
+        stage=$(mktemp -d)
+        trap 'rm -rf "$stage"' EXIT
+        unzip -q "$war" -d "$stage/ROOT"
+        mkdir -p "$stage/src/main"
+        ln -s "$stage/ROOT/WEB-INF/classes" "$stage/src/main/resources"
+        (cd "$stage" && java -cp 'ROOT/WEB-INF/classes:ROOT/WEB-INF/lib/*' \
+          egovframework.com.cmm.crypto.EgovCryptoKeyInitializer --generate -y >/dev/null)
+        start "$stage/ROOT" ROOT 200 'id="loginForm"'
+        grep -Fq '/uat/uia/actionLogin.do' page
 
   compare-tests:
     needs: build

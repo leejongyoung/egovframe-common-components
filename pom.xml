@@ -44,6 +44,12 @@
 				<type>pom</type>
 				<scope>import</scope>
 			</dependency>
+			<!-- 실행환경 부모의 junit.version은 Jupiter BOM용이며 JUnit 4 좌표와 별개입니다. -->
+			<dependency>
+				<groupId>junit</groupId>
+				<artifactId>junit</artifactId>
+				<version>4.13.2</version>
+			</dependency>
 			<dependency>
 				<groupId>org.mybatis</groupId>
 				<artifactId>mybatis-spring</artifactId>

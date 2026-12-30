@@ -50,7 +50,7 @@ egovframe-template-common-components
 - `script` : 공통컴포넌트에서 지원하는 데이터베이스(mysql, oracle, altibase, tibero, cubrid, mariadb, postgres, goldilocks 8종)에 대한 전체 DDL, DML, Comment 제공
 - `Dockerfile`, `docker-compose.yml` : 컨테이너 이미지 빌드(Maven · JDK 17)와 실행(Tomcat 11.0 · JRE 17) 설정
 - `init-crypto-key.bat`, `init-crypto-key.sh` : 암호화 키 초기화 도구 (아래 [보안 주의사항 1](#1-crypto-암호화-키-변경-algorithmkey--algorithmkeyhash) 참조)
-- `pom.xml` : Maven 빌드 설정 (`egovframe-web-config-parent` 5.1.0 상속, 실행환경 5.1.0, war 패키징)
+- `pom.xml` : Boot BOM과 실행환경 Web BOM을 사용하는 공통컴포넌트 WAR 빌드 설정
 - `src/main/java/egovframework/com/cmm` : 공통으로 사용하는 클래스들로 구성
 - `src/main/java/egovframework/com/cop` : 게시판, 커뮤니티, 일정관리 같은 협업 업무에서 사용하는 클래스들로 구성
 - `src/main/java/egovframework/com/dam` : 개인지식관리, 지식맵 관리 같은 디지털 자산관리 업무에서 사용하는 클래스들로 구성
@@ -65,7 +65,7 @@ egovframe-template-common-components
 - `src/main/resources` : 공통컴포넌트 코드에서 사용하는 리소스 폴더
 - `src/main/webapp` : 공통컴포넌트 웹페이지 루트 폴더
 - `src/script` : 공통컴포넌트에서 지원하는 데이터베이스에 대한 업무 분류별 DDL, DML 제공
-- `src/test` : 단위·통합 테스트 (기본 생략. 실행: `mvn test -DskipTests=false`, DB·MockMvc 테스트는 `-Ptest` 추가)
+- `src/test` : 단위·통합 테스트 (아래 보안 통합 빌드에서 실행)
 
 ### 개발·실행 환경
 
@@ -80,7 +80,16 @@ egovframe-template-common-components
 
 이 포크는 공식 지원 조합이 아닌 전환 검증용입니다. 기존 XML 설정과 외장 Tomcat WAR 배포 방식을 유지합니다.
 MySQL에 `script/ddl/mysql/com_DDL_mysql.sql`과 `script/dml/mysql/com_DML_mysql.sql`을 순서대로 적용한 별도 테스트 DB와 LibreOffice, `pdftotext`가 필요합니다.
-JDK 17·21·25에서 `mvn clean verify -Ptest -DskipTests=false -DfailIfNoTests=true`로 비교 기준을, `-Dspring-boot.version=4.2.1`을 추가해 운영 후보를 검증합니다. 두 조합 모두 Java 17을 대상으로 컴파일합니다.
+이 브랜치에서는 일반 `mvn package`나 기존 Dockerfile 대신 아래 통합 빌드를 사용하세요. 공개 5.1.0과 보안 이행판은 Maven 좌표가 같지만 서로 다른 바이너리입니다. 공통컴포넌트와 나란히 별도의 `egovframe-runtime` 사본을 준비하고, 해당 커밋의 FDL과 WAR를 한 번에 빌드합니다. `mvn install`로 로컬 저장소의 배포본을 덮어쓰지 않습니다.
+
+```sh
+git clone --branch feat/security7-migration https://github.com/leejongyoung/egovframe-runtime.git ../egovframe-runtime
+git -C ../egovframe-runtime switch --detach b033e1ff9e2c4bd3bc8d1f30d765c50d9287d3f7
+python3 .github/security7/verify.py 4.1.4
+python3 .github/security7/verify.py 4.2.1
+```
+
+JDK 17·21·25 모두 Java 17을 대상으로 컴파일합니다. 각 실행 전에 테스트 DB를 초기화하세요. 검증 도구는 보안 스타터와 FDL 테스트를 별도로 집계하고 WAR에 포함된 FDL JAR를 이번 빌드 산출물과 대조합니다.
 
 ## 공통컴포넌트 구동 방법
 
