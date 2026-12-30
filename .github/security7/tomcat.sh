@@ -11,15 +11,21 @@ stage=$(mktemp -d)
 server=
 fixture=
 original=
+tomcat="tomcat:11.0-jdk${TOMCAT_JDK}-temurin"
+uploads=
+recovered=
 cleanup() {
   if [[ -n $server ]]; then docker rm -f "$server" >/dev/null; fi
   if [[ -n $fixture ]]; then docker rm -fv "$fixture" >/dev/null; fi
   if [[ -n $original ]]; then docker rm -fv "$original" >/dev/null; fi
+  if [[ -n $uploads ]]; then docker volume rm "$uploads" >/dev/null; fi
+  if [[ -n $recovered ]]; then docker volume rm "$recovered" >/dev/null; fi
   rm -rf "$stage"
 }
 trap cleanup EXIT
-store="$stage/uploads"
-mkdir -p "$stage/tls" "$stage/src/main" "$store"
+uploads=$(docker volume create)
+store=$uploads
+mkdir -p "$stage/tls" "$stage/src/main"
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost \
   -addext 'subjectAltName=IP:127.0.0.1' \
   -keyout "$stage/tls/server.key" -out "$stage/tls/server.crt"
@@ -28,12 +34,20 @@ check_policy() {
   node .github/security7/chrome-policy.mjs "$url" "$db" "$spki" "$@" < "$stage/policy-members.json"
 }
 
+# Tomcat이 만든 비공개 파일의 권한을 바꾸지 않고 같은 이미지에서 읽습니다.
+storage() {
+  local mode=$1
+  shift
+  docker run --rm -i --network none -v "$store:/upload/allinone:$mode" \
+    -w /upload/allinone "$tomcat" "$@"
+}
+
 start() {
   server=$(docker run -d --network "$network" \
     -v "$stage/tls:/tls:ro" \
     -v "$store:/upload/allinone" \
     -v "$PWD/.github/security7/server.xml:/usr/local/tomcat/conf/server.xml:ro" \
-    -v "$1:/usr/local/tomcat/webapps/$2:ro" "tomcat:11.0-jdk${TOMCAT_JDK}-temurin")
+    -v "$1:/usr/local/tomcat/webapps/$2:ro" "$tomcat")
   for attempt in {1..60}; do
     code=$(curl --cacert "$stage/tls/server.crt" -s -o "$stage/page" -w '%{http_code}' \
       --max-time 5 "$url/uat/uia/egovLoginUsr.do" || true)
@@ -181,7 +195,7 @@ JOIN COMTNFILEDETAIL d ON f.ATCH_FILE_ID=d.ATCH_FILE_ID
 WHERE f.USE_AT='Y' AND q.QESTN_SJ IN ('첨부 복구 candidate', '첨부 복구 restored')
 ORDER BY q.QESTN_SJ, d.FILE_SN;
 SQL
-  (cd "$store" && sha256sum FAQ_*) > "$stage/$1.sha256"
+  storage ro sh -c 'sha256sum FAQ_*' > "$stage/$1.sha256"
   "${client[@]}" <<< "SELECT COUNT(*) FROM COMTNMEMOTODO WHERE WRTER_ID='ciMemo00000000000000';" > "$stage/$1.total"
   # 복원 후에도 관리자 매핑은 유지되고 회원에게 부여했던 권한은 없어야 합니다.
   "${client[@]}" <<< "SELECT AUTHOR_CODE FROM COMTNAUTHORROLERELATE WHERE ROLE_CODE='ci-main';" > "$stage/$1.policy"
@@ -194,10 +208,10 @@ start "$stage/ROOT" ROOT 200 'id="loginForm"' candidate
 snapshot source
 backup > "$stage/after.dump"
 test -s "$stage/after.dump"
-tar -cf "$stage/uploads.tar" -C "$store" .
-store="$stage/recovered-uploads"
-mkdir "$store"
-tar -xf "$stage/uploads.tar" -C "$store"
+storage ro tar -cf - . > "$stage/uploads.tar"
+recovered=$(docker volume create)
+store=$recovered
+storage rw tar -xf - < "$stage/uploads.tar"
 
 # 빈 컨테이너에 백업만 복원합니다. DDL·DML을 다시 적용하지 않습니다.
 original=$fixture
@@ -217,7 +231,7 @@ cmp "$stage/source.sha256" "$stage/restored.sha256"
 prepare_spring6 "$ROLLBACK_WAR" "$stage/restored"
 start "$stage/restored" ROOT 200 'id="loginForm"' restored
 snapshot written
-store="$stage/uploads"
+store=$uploads
 client=("${original_client[@]}")
 snapshot unchanged
 cmp "$stage/source.counts" "$stage/unchanged.counts"
