@@ -151,7 +151,8 @@ snapshot() {
   [[ $("${client[@]}" <<< "SELECT COUNT(*) FROM information_schema.views WHERE table_schema=$schema;") == 1 ]]
   while read -r table; do
     [[ $table =~ ^[A-Za-z0-9_]+$ ]] || return 1
-    echo "SELECT '$table', COUNT(*) FROM $table;"
+    # psql과 MySQL 계열의 기본 열 구분자가 다르므로 한 열로 출력합니다.
+    echo "SELECT CONCAT('$table', ' ', COUNT(*)) FROM $table;"
   done < "$stage/tables" | "${client[@]}" > "$stage/$1.counts"
   "${client[@]}" <<< 'SELECT * FROM COMTNMEMOTODO ORDER BY TODO_ID;' > "$stage/$1.memo"
   "${client[@]}" <<< "SELECT COUNT(*) FROM COMTNMEMOTODO WHERE WRTER_ID='ciMemo00000000000000';" > "$stage/$1.total"
