@@ -74,8 +74,10 @@ async function checkFrames() {
   await content.locator('#loginForm').waitFor();
   await top.locator('#leftTimeInfo').waitFor({ state: 'detached' });
   await page.waitForLoadState('networkidle');
-  for (const key of Object.keys(before)) assert.equal(reloads[key] - before[key], 3, key);
+  const frameReloads = { top: reloads._top - before._top, left: reloads._left - before._left };
+  assert.deepEqual(frameReloads, { top: 3, left: 3 });
   await screenshot('logout');
+  return frameReloads;
 }
 
 try {
@@ -111,16 +113,10 @@ try {
   await visit('/EgovContent.do');
   await page.locator(logout).click();
   await page.locator('#loginForm').waitFor();
-  if (phase === 'candidate') await checkFrames();
-  // 고정한 이전판은 로그인과 로그인 직후의 본문 양쪽에서 #1419를 재현합니다.
-  const legacyPages = errors.map(error => {
-    const path = error.stack?.match(/\/(uat\/uia\/egovLoginUsr|EgovContent)\.do:\d+:\d+/)?.[1];
-    if (!path || !error.message.includes("reading 'location'")) throw error;
-    return path;
-  });
-  if (phase === 'candidate') assert.deepEqual(legacyPages, []);
-  else assert.deepEqual([...new Set(legacyPages)].sort(), ['EgovContent', 'uat/uia/egovLoginUsr']);
-  const report = { db, phase, chrome: browser.version(), records, legacyLoginErrors: errors.length, legacyPages };
+  await page.waitForLoadState('load');
+  const frameReloads = await checkFrames();
+  if (errors.length) throw errors[0];
+  const report = { db, phase, chrome: browser.version(), records, frameReloads, pageErrors: errors.length };
   writeFileSync(`target/ops/${phase}.json`, JSON.stringify(report) + '\n');
   console.log('Chrome:', JSON.stringify(report));
 } finally {

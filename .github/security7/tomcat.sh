@@ -134,6 +134,10 @@ fi
 mkdir -p target/ops
 unzip -q "$PREVIOUS_WAR" -d "$stage/previous"
 test -f "$stage/previous/WEB-INF/lib/spring-core-6.2.19-egov.2.jar"
+# 원본 WAR는 그대로 두고 전환 전과 복귀 후에 같은 #1420 JSP를 사용합니다.
+for jsp in WEB-INF/jsp/egovframework/com/{cmm/EgovUnitContent,uat/uia/EgovLoginUsr}.jsp; do
+  cp "$stage/ROOT/$jsp" "$stage/previous/$jsp"
+done
 old_props="$stage/previous/WEB-INF/classes/egovframework/egovProps"
 cp "$props" "$old_props/"
 cp "$(dirname "$props")/conf/egov-crypto-config.properties" "$old_props/conf/"
@@ -190,7 +194,7 @@ fi
 snapshot restored
 cmp "$stage/source.counts" "$stage/restored.counts"
 cmp "$stage/source.memo" "$stage/restored.memo"
-# 이전 WAR 자체와 전환 전 기동은 그대로 두고, 복귀용 임시 배포본의 FDL만 교체합니다.
+# 전환 전의 FDL은 유지하고 복귀 시점에만 Spring 6용 #527을 적용합니다.
 if [[ -n ${ROLLBACK_FDL:-} ]]; then
   fdl="$stage/previous/WEB-INF/lib/egovframe-rte-fdl-security-5.1.0.jar"
   test -s "$fdl"

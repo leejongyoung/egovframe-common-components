@@ -6,13 +6,13 @@
 # separate terms of service, privacy policy, and support
 # documentation.
 
-name: Common WAR Chrome and rollback with runtime PR 527
+name: Common WAR Chrome rollback with JSP 1420 and runtime 527
 
 on:
   push:
-    branches: [ "test/common-boot4-rollback527" ]
+    branches: [ "test/common-boot4-rollback1420" ]
   pull_request:
-    branches: [ "test/common-boot4-rollback527" ]
+    branches: [ "test/common-boot4-rollback1420" ]
 
 permissions:
   contents: read

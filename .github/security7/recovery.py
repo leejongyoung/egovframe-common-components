@@ -7,6 +7,19 @@ import sys
 
 stage = Path(sys.argv[1])
 ops = Path('target/ops')
+# PR #1420 (5319302f6d)의 두 파일만 고정해 실제 배포된 양쪽 JSP를 확인합니다.
+jsp_hashes = {}
+for path, expected in {
+    'cmm/EgovUnitContent.jsp': '67aa9c5c37e7d8ec67f9b997a1160e87855069d217417e6d3029cef3f061793f',
+    'uat/uia/EgovLoginUsr.jsp': 'd1d9a587873703059c312537967ce759c0983966e8a6a4db3f2cc3f09da7d44e',
+}.items():
+    for deployment in ('ROOT', 'previous'):
+        jsp = stage / deployment / 'WEB-INF/jsp/egovframework/com' / path
+        actual = hashlib.sha256(jsp.read_bytes()).hexdigest()
+        if actual != expected:
+            raise SystemExit(f'{deployment}: PR #1420과 JSP가 다릅니다: {path}')
+    jsp_hashes[path] = actual
+
 records = {}
 for phase in ('previous', 'candidate', 'restored'):
     report = json.loads((ops / f'{phase}.json').read_text())
@@ -55,6 +68,7 @@ result = {
     'policy_phases': list(policies),
     'rollback_fdl': 'corrected' if os.environ.get('ROLLBACK_FDL') else 'stock',
     'rollback_fdl_sha256': hashlib.sha256(fdl.read_bytes()).hexdigest(),
+    'jsp_sha256': jsp_hashes,
 }
 (ops / 'recovery.json').write_text(json.dumps(result) + '\n')
 print('Recovery:', json.dumps(result))
