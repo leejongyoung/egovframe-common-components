@@ -51,15 +51,15 @@ for phase in ('previous', 'candidate', 'restored'):
     records = current
 
 after_delete = ('removed', 'recovered', 'recreated', 'intact')
-snapshots = ('edited', 'reopened', 'preserved', 'source', 'restored', 'written', 'unchanged') + after_delete
+snapshots = ('edited', 'reopened', 'preserved', 'source', 'restored', 'written', 'unchanged') + after_delete + ('rewound',)
 roles = {name: (stage / f'{name}.policy').read_text().strip() for name in snapshots}
 if any(value != 'ROLE_ADMIN' for value in roles.values()):
     raise SystemExit(f'복원 전후 ci-main 권한이 관리자 전용이 아닙니다: {roles}')
 counts = {name: int((stage / f'{name}.total').read_text()) for name in snapshots}
-if any(count != (3 if name == 'written' or name in after_delete else 2) for name, count in counts.items()):
+if any(count != (3 if name in ('written', 'rewound') or name in after_delete else 2) for name, count in counts.items()):
     raise SystemExit(f'복원 전후 회원 메모 개수가 다릅니다: {counts}')
 policies = {}
-for phase in ('candidate', 'edited', 'restored', 'removed', 'recovered'):
+for phase in ('candidate', 'edited', 'restored', 'removed', 'recovered', 'rewound'):
     folder = Path('target/chrome')
     if phase != 'candidate':
         folder /= phase
@@ -90,6 +90,8 @@ if len({tuple(row.split('|')[1:3]) for row in edited}) != 1:
 # 게시글 전체 삭제는 개별 첨부 삭제와 달리 묶음만 비활성화하고 상세와 실물은 남깁니다.
 deleted = policies['removed']['attachments']
 recovered = policies['recovered']['attachments']
+if policies['rewound']['attachments'] != final:
+    raise SystemExit('게시글 삭제 전 백업에서 복구한 두 FAQ의 첨부 네 개가 다릅니다.')
 if deleted != final or recovered['restored'] != final['restored']:
     raise SystemExit('게시글 삭제 전 또는 복원 후 다른 FAQ의 다운로드 결과가 다릅니다.')
 inactive = {name: (stage / f'{name}.inactive').read_text().splitlines() for name in snapshots}
@@ -131,8 +133,9 @@ for name, rows, downloads in [('edited', edited, created['updated']), ('source',
     if stored != actual:
         raise SystemExit(f'{name}: FAQ 저장 파일과 다운로드 결과가 다릅니다.')
     physical[name] = len(actual)
-for name in ('recovered', 'intact'):
-    physical[name] = len((stage / f'{name}.sha256').read_text().splitlines())
+for name in snapshots:
+    if name not in physical:
+        physical[name] = len((stage / f'{name}.sha256').read_text().splitlines())
 
 previous = Path(os.environ['PREVIOUS_WAR'])
 rollback = Path(os.environ['ROLLBACK_WAR'])
@@ -169,6 +172,7 @@ result = {
     'stored_file_counts': physical,
     'inactive_attachment_counts': {name: len(rows) for name, rows in inactive.items()},
     'inactive_metadata_sha256': digest(stage / 'removed.inactive'),
+    'faq_rows_sha256': {name: digest(stage / f'{name}.faq') for name in snapshots},
     'retained_files': {item['name']: item['sha256'] for item in final['candidate']},
     'faq_ids': {'deleted': source[0].split('|')[1], 'recreated': faq_id},
     'attachment_group_ids': {'deleted': source[0].split('|')[2], 'recreated': group_id},

@@ -193,6 +193,7 @@ SELECT CONCAT(COALESCE(METHOD_NM, '-'), '|', COUNT(*))
 FROM COMTNSYSLOG GROUP BY METHOD_NM ORDER BY METHOD_NM;
 SQL
   "${client[@]}" <<< 'SELECT * FROM COMTNMEMOTODO ORDER BY TODO_ID;' > "$stage/$1.memo"
+  "${client[@]}" <<< 'SELECT * FROM COMTNFAQINFO ORDER BY FAQ_ID;' > "$stage/$1.faq"
   "${client[@]}" > "$stage/$1.files" <<'SQL'
 SELECT CONCAT(q.QESTN_SJ, '|', q.FAQ_ID, '|', f.ATCH_FILE_ID, '|', d.FILE_SN, '|',
               d.FILE_STRE_COURS, '|', d.STRE_FILE_NM, '|', d.ORIGNL_FILE_NM, '|', d.FILE_SIZE, '|', q.ANSWER_CN)
@@ -217,31 +218,39 @@ SQL
 
 compare_snapshot() {
   local part
-  for part in counts methods memo files inactive sha256 policy total; do
+  for part in counts methods memo faq files inactive sha256 policy total; do
     cmp "$stage/$1.$part" "$stage/$2.$part"
   done
 }
 
-# 매 시점에 Tomcat을 중지한 상태에서 DB와 볼륨을 함께 복제합니다.
-restore_checkpoint() {
+# Tomcat을 중지한 시점별로 DB와 첨부 백업을 한 쌍으로 보관합니다.
+save_checkpoint() {
   snapshot "$1"
-  backup > "$stage/after.dump"
-  test -s "$stage/after.dump"
-  storage ro tar -cf - . > "$stage/uploads.tar"
+  backup > "$stage/$1.dump"
+  test -s "$stage/$1.dump"
+  storage ro tar -cf - . > "$stage/$1.tar"
+}
+
+restore_archive() {
   recovered=$(docker volume create)
   store=$recovered
-  storage rw tar -xf - < "$stage/uploads.tar"
+  storage rw tar -xf - < "$stage/$1.tar"
   original=$fixture
   original_client=("${client[@]}")
   fixture=
   start_db
   if [[ $db == postgres ]]; then
-    docker exec -i "$fixture" sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" pg_restore -h127.0.0.1 -U com --exit-on-error --single-transaction --no-owner -d com' < "$stage/after.dump"
+    docker exec -i "$fixture" sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" pg_restore -h127.0.0.1 -U com --exit-on-error --single-transaction --no-owner -d com' < "$stage/$1.dump"
   else
-    "${client[@]}" < "$stage/after.dump"
+    "${client[@]}" < "$stage/$1.dump"
   fi
   snapshot "$2"
   compare_snapshot "$1" "$2"
+}
+
+restore_checkpoint() {
+  save_checkpoint "$1"
+  restore_archive "$1" "$2"
 }
 
 check_original() (
@@ -272,7 +281,7 @@ promote_copy
 restore_checkpoint source restored
 prepare_spring6 "$ROLLBACK_WAR" "$stage/restored"
 start "$stage/restored" ROOT 200 'id="loginForm"' restored
-snapshot written
+save_checkpoint written
 start "$stage/ROOT" ROOT 200 'id="loginForm"' removed
 check_original source unchanged
 
@@ -281,6 +290,11 @@ restore_checkpoint removed recovered
 start "$stage/restored" ROOT 200 'id="loginForm"' recovered
 snapshot recreated
 check_original removed intact
+
+# 같은 제목으로 재등록한 다음에야 삭제 전 백업을 별도 DB·볼륨에 되돌립니다.
+promote_copy
+restore_archive written rewound
+start "$stage/ROOT" ROOT 200 'id="loginForm"' rewound
 python3 .github/security7/recovery.py "$stage"
 mkdir -p target/ops/counts
 mv "$stage"/*.counts "$stage"/*.methods target/ops/counts/

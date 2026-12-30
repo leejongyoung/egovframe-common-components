@@ -91,7 +91,7 @@ jobs:
         mv ../previous/target/egovframe-template-common-components-5.1.0.war "$RUNNER_TEMP/previous.war"
         mvn -B -ntp -s .github/security7/rollback-settings.xml \
           -f .github/security7/rollback.xml -DfailIfNoTests=true clean package
-    - name: Verify JUnit, Chrome roles and three FAQ recovery points on ${{ matrix.db }}
+    - name: Verify JUnit, Chrome roles and four FAQ recovery points on ${{ matrix.db }}
       env:
         TOMCAT_JDK: ${{ matrix.java }}
         PREVIOUS_WAR: ${{ runner.temp }}/previous.war

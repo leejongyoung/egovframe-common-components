@@ -130,8 +130,12 @@ export async function checkAttachments(page, base, out, phase) {
     downloads.candidate = await detail(page, base, out, 'candidate', remaining, 'deleted', updatedAnswer);
     return downloads;
   }
-  if (phase === 'restored' || phase === 'removed') {
+  if (['restored', 'removed', 'rewound'].includes(phase)) {
     downloads.candidate = await detail(page, base, out, 'candidate', remaining, 'recovered', updatedAnswer);
+  }
+  if (phase === 'rewound') {
+    downloads.restored = await detail(page, base, out, 'restored', files('restored'), 'survivor');
+    return downloads;
   }
   if (phase === 'removed' || phase === 'recovered') {
     if (phase === 'removed') {

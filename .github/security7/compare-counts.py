@@ -20,7 +20,16 @@ def compare():
     folder = ops / 'counts'
     db = report['db']
     totals = {}
-    for phase, expected in [('edited', (1, 1, 3)), ('source', (1, 1, 2)), ('written', (2, 2, 4))]:
+    logs = {}
+    # 개별 삭제와 달리 게시글 전체 삭제는 첨부 묶음만 미사용으로 바꾸며 상세를 남깁니다.
+    expected_rows = {
+        'edited': (1, 1, 3),
+        'source': (1, 1, 2),
+        'written': (2, 2, 4),
+        'removed': (1, 2, 4),
+        'recreated': (2, 3, 6),
+    }
+    for phase, expected in expected_rows.items():
         raw = folder / f'{phase}.counts'
         rows = {name.upper(): n for name, n in read_counts(raw, ' ').items()}
         methods = read_counts(folder / f'{phase}.methods', '|')
@@ -30,7 +39,27 @@ def compare():
         if actual != expected:
             raise SystemExit(f'{db}/{phase}: FAQ·첨부 묶음·상세 {actual} != {expected}')
         totals[phase] = sum(rows.values())
-    for original, copies in [('edited', ('reopened', 'preserved')), ('source', ('restored', 'unchanged'))]:
+        logs[phase] = methods
+    for before, after, calls in [
+        ('written', 'removed', ('deleteFaq', 'deleteAllFileInf')),
+        ('removed', 'recreated', ('insertFaq', 'insertFileInfs')),
+    ]:
+        for method in calls:
+            if logs[after].get(method, 0) - logs[before].get(method, 0) != 1:
+                raise SystemExit(f'{db}/{after}: {method} 호출 수 불일치')
+    for phase in ('removed', 'recovered', 'intact', 'recreated'):
+        active = report['attachment_counts'][phase]
+        inactive = report['inactive_attachment_counts'][phase]
+        physical = report['stored_file_counts'][phase]
+        expected = expected_rows['recreated' if phase == 'recreated' else 'removed'][2]
+        if inactive != 2 or active + inactive != expected or physical != expected:
+            raise SystemExit(f'{db}/{phase}: 활성 {active}, 미사용 {inactive}, 저장 {physical}개')
+    for original, copies in [
+        ('edited', ('reopened', 'preserved')),
+        ('source', ('restored', 'unchanged')),
+        ('written', ('rewound',)),
+        ('removed', ('recovered', 'intact')),
+    ]:
         for suffix in ('counts', 'methods'):
             data = (folder / f'{original}.{suffix}').read_bytes()
             for copy in copies:
