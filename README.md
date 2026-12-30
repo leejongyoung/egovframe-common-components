@@ -141,6 +141,8 @@ bash .github/security7/tomcat.sh maria 4.2.1
 
 파일의 이름·크기·SHA-256과 DB 연결을 대조합니다. 삭제한 파일은 첨부 상세 행, 다운로드 링크, 저장소에서 모두 사라져야 하며 두 번째 복원 후에도 다시 나타나면 안 됩니다. `target/chrome`과 그 아래 `edited`, `restored`의 `policy.json`에서 단계별 다운로드 결과를, `target/ops/recovery.json`에서 DB 연결 수와 실제 저장 파일 수를 확인하세요.
 
+`target/ops/counts`에는 183개 테이블의 행 수와 서비스 메서드별 시스템 로그 건수만 남깁니다. 수정 직후의 백업 원본·복원 직후·삭제 후 원본 재확인(`edited`, `reopened`, `preserved`)과 삭제 직후의 백업 원본·복원 직후·신규 등록 후 원본 재확인(`source`, `restored`, `unchanged`)을 각각 대조합니다. 새 FAQ를 등록한 복원본은 `written`에서 확인하세요.
+
 ## 공통컴포넌트 구동 방법
 
 1. 개발환경 Eclipse IDE를 실행함

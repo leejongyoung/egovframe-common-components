@@ -188,6 +188,10 @@ snapshot() {
     # psql과 MySQL 계열의 기본 열 구분자가 다르므로 한 열로 출력합니다.
     echo "SELECT CONCAT('$table', ' ', COUNT(*)) FROM $table;"
   done < "$stage/tables" | "${client[@]}" > "$stage/$1.counts"
+  "${client[@]}" > "$stage/$1.methods" <<'SQL'
+SELECT CONCAT(COALESCE(METHOD_NM, '-'), '|', COUNT(*))
+FROM COMTNSYSLOG GROUP BY METHOD_NM ORDER BY METHOD_NM;
+SQL
   "${client[@]}" <<< 'SELECT * FROM COMTNMEMOTODO ORDER BY TODO_ID;' > "$stage/$1.memo"
   "${client[@]}" > "$stage/$1.files" <<'SQL'
 SELECT CONCAT(q.QESTN_SJ, '|', q.FAQ_ID, '|', f.ATCH_FILE_ID, '|', d.FILE_SN, '|',
@@ -259,3 +263,6 @@ start "$stage/restored" ROOT 200 'id="loginForm"' restored
 snapshot written
 check_original source unchanged
 python3 .github/security7/recovery.py "$stage"
+mkdir -p target/ops/counts
+mv "$stage"/*.counts "$stage"/*.methods target/ops/counts/
+python3 .github/security7/compare-counts.py
