@@ -10,9 +10,9 @@ name: Java CI with Maven
 
 on:
   push:
-    branches: [ "test/common-security7-role-reload" ]
+    branches: [ "integration/security7-junit-databases" ]
   pull_request:
-    branches: [ "test/common-security7-role-reload" ]
+    branches: [ "integration/security7-junit-databases" ]
 
 permissions:
   contents: read
@@ -29,6 +29,7 @@ jobs:
       matrix:
         java: [17, 21, 25]
         boot: ['4.1.4', '4.2.1']
+        db: [mysql, postgres, maria]
 
     steps:
     - uses: actions/checkout@v7
@@ -59,38 +60,17 @@ jobs:
       run: |
         sudo apt-get update
         sudo apt-get install -y --no-install-recommends libreoffice-writer poppler-utils
-    - name: Initialize MySQL for integration tests
-      run: |
-        # Match mixed-case mapper names and allow connection pools from cached Spring contexts.
-        docker run -d --name mysql -p 127.0.0.1:3306:3306 \
-          -e MYSQL_RANDOM_ROOT_PASSWORD=yes -e MYSQL_DATABASE=com \
-          -e MYSQL_USER=com -e MYSQL_PASSWORD=com01 \
-          mysql:8.0 --lower-case-table-names=1 --max-connections=1000
-        db() {
-          docker exec -i mysql mysql -h127.0.0.1 -ucom -pcom01 --default-character-set=utf8mb4 com "$@"
-        }
-        for attempt in {1..60}; do
-          if db -e 'SELECT 1' 2>/dev/null; then break; fi
-          sleep 2
-        done
-        db < script/ddl/mysql/com_DDL_mysql.sql
-        db < script/dml/mysql/com_DML_mysql.sql
-    - name: Verify security reactor and full consumer WAR
-      run: python3 .github/security7/verify.py '${{ matrix.boot }}'
-    - uses: actions/upload-artifact@v4
-      with:
-        name: tests-${{ matrix.java }}-${{ matrix.boot }}
-        path: egovframe-common-components/target/tests.txt
-        if-no-files-found: error
-    - name: Verify Tomcat 11 session isolation and DB policy reload on MySQL, PostgreSQL and MariaDB
+    - name: Verify JUnit and Tomcat 11 on ${{ matrix.db }}
       env:
         TOMCAT_JDK: ${{ matrix.java }}
-      run: |
-        for db in mysql postgres maria; do
-          echo "::group::Tomcat 11 / JDK $TOMCAT_JDK / $db"
-          bash .github/security7/tomcat.sh "$db"
-          echo "::endgroup::"
-        done
+      run: bash .github/security7/tomcat.sh '${{ matrix.db }}' '${{ matrix.boot }}'
+    - uses: actions/upload-artifact@v4
+      with:
+        name: tests-${{ matrix.java }}-${{ matrix.boot }}-${{ matrix.db }}
+        path: |
+          egovframe-common-components/target/common-tests.txt
+          egovframe-common-components/target/tests.txt
+        if-no-files-found: error
 
   compare-tests:
     needs: build
@@ -99,10 +79,14 @@ jobs:
     - uses: actions/download-artifact@v4
       with:
         pattern: tests-*
-    - name: Compare JUnit test IDs across all six builds
+    - name: Compare common and reactor JUnit IDs across all 18 builds
       run: |
         for java in 17 21 25; do
           for boot in 4.1.4 4.2.1; do
-            diff -u tests-17-4.1.4/tests.txt "tests-$java-$boot/tests.txt"
+            for db in mysql postgres maria; do
+              for file in common-tests.txt tests.txt; do
+                diff -u "tests-17-4.1.4-mysql/$file" "tests-$java-$boot-$db/$file"
+              done
+            done
           done
         done

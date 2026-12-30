@@ -1,5 +1,11 @@
 package egovframework.com.test;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.sql.SQLException;
+
+import org.apache.ibatis.session.SqlSessionFactory;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -28,7 +34,7 @@ import lombok.extern.slf4j.Slf4j;
 @Slf4j
 @ExtendWith(SpringExtension.class)
 @ContextConfiguration(classes = { ComponentScanTest.class, })
-@ActiveProfiles({ "mysql", "dummy" })
+@ActiveProfiles(value = "dummy", resolver = DatabaseProfiles.class)
 class ComponentScanTest {
 
 	@Autowired
@@ -38,15 +44,22 @@ class ComponentScanTest {
 	private CmmUseDAO dao;
 
 	@Test
-	void test() {
-		// getBeanDefinitionNames
-		String[] beanDefinitionNames = context.getBeanDefinitionNames();
-
-		for (String beanDefinitionName : beanDefinitionNames) {
-			log.debug("beanDefinitionName={}", beanDefinitionName);
+	void test() throws SQLException {
+		var configuration = context.getBean(SqlSessionFactory.class).getConfiguration();
+		var resource = configuration.getMappedStatement("CmmUseDAO.selectCmmCodeDetail").getResource();
+		String db = System.getProperty("egov.test.db", "mysql");
+		assertTrue(resource.contains("EgovCmmUse_SQL_" + db + ".xml"), resource);
+		try (var connection = configuration.getEnvironment().getDataSource().getConnection()) {
+			var metadata = connection.getMetaData();
+			String product = switch (db) {
+				case "postgres" -> "PostgreSQL";
+				case "maria" -> "MariaDB";
+				default -> "MySQL";
+			};
+			assertEquals(product, metadata.getDatabaseProductName());
+			log.info("Common JDBC: {} {}, mapper: {}", metadata.getDatabaseProductName(),
+					metadata.getDatabaseProductVersion(), resource);
 		}
-
-		// CmmUseDAO
 		ComDefaultCodeVO vo = new ComDefaultCodeVO();
 		vo.setCodeId("COM001");
 		dao.selectCmmCodeDetail(vo);

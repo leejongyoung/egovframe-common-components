@@ -79,30 +79,29 @@ egovframe-template-common-components
 | 빌드 | Maven (결과물 `target/egovframe-template-common-components-5.1.0.war`) |
 
 이 포크는 공식 지원 조합이 아닌 전환 검증용입니다. 기존 XML 설정과 외장 Tomcat WAR 배포 방식을 유지합니다.
-MySQL에 `script/ddl/mysql/com_DDL_mysql.sql`과 `script/dml/mysql/com_DML_mysql.sql`을 순서대로 적용한 별도 테스트 DB와 LibreOffice, `pdftotext`가 필요합니다.
+JDK, Maven, Python 3, Docker, LibreOffice와 `pdftotext`가 필요합니다.
 이 브랜치에서는 일반 `mvn package`나 기존 Dockerfile 대신 아래 통합 빌드를 사용하세요. 공개 5.1.0과 보안 이행판은 Maven 좌표가 같지만 서로 다른 바이너리입니다. 공통컴포넌트와 나란히 별도의 `egovframe-runtime` 사본을 준비하고, 해당 커밋의 FDL과 WAR를 한 번에 빌드합니다. `mvn install`로 로컬 저장소의 배포본을 덮어쓰지 않습니다.
 
 ```sh
 git clone --branch integration/security7-starters https://github.com/leejongyoung/egovframe-runtime.git ../egovframe-runtime
 git -C ../egovframe-runtime switch --detach 5a5b4615d9e6cfab82220f1897c45287cc986ef3
-python3 .github/security7/verify.py 4.1.4
-python3 .github/security7/verify.py 4.2.1
+export TOMCAT_JDK=17
+for boot in 4.1.4 4.2.1; do
+  for db in mysql postgres maria; do
+    bash .github/security7/tomcat.sh "$db" "$boot"
+  done
+done
 ```
 
-JDK 17·21·25 모두 Java 17을 대상으로 컴파일합니다. 각 실행 전에 테스트 DB를 초기화하세요. 실행환경의 Web·Boot 부모, 스타터 4종과 동시 기동 테스트, FDL, 공통컴포넌트를 함께 빌드합니다. WAR는 보안 스타터를 중복 등록하지 않고 같은 빌드의 FDL JAR만 사용합니다. 포크 CI는 임시 MySQL과 Tomcat 11에서 로그인·권한·CSRF·로그아웃도 확인합니다.
+JDK 17·21·25 모두 Java 17을 대상으로 컴파일합니다. `JAVA_HOME`, `PATH`, `TOMCAT_JDK`를 같은 JDK로 맞추세요. 실행환경의 Web·Boot 부모, 스타터 4종과 동시 기동 테스트, FDL, 공통컴포넌트를 함께 빌드합니다. WAR는 보안 스타터를 중복 등록하지 않고 같은 빌드의 FDL JAR만 사용합니다.
 
 로그인 검증에는 HTTPS가 필요합니다. CI는 실행별 임시 인증서를 신뢰하고 `web.xml`의 `Secure` 세션 쿠키 설정을 그대로 사용합니다. Tomcat 11은 빌드와 같은 JDK 17·21·25로 구동하고 시작 로그에서 실제 JVM 버전을 확인합니다.
 
 임시 DB의 관리자 전용 경로에 관리자가 일반회원 권한을 등록한 뒤 해제합니다. DB 매핑이 0 → 1 → 0으로 바뀌고, 재로그인 없이 같은 회원의 응답이 403 → 200 → 403으로 바뀌어야 통과합니다. 같은 우선순위의 다른 관리자 경로는 계속 403이어야 합니다. 이어 한 회원이 로그아웃해도 다른 회원의 인증이 유지되는지 확인합니다.
 
-JUnit은 MySQL 8에서 실행합니다. 같은 WAR의 HTTPS 검증은 MySQL 8, PostgreSQL 17.6, MariaDB 11.4.14에서 각각 실행합니다. PostgreSQL·MariaDB는 저장소의 해당 DDL·DML로 시작하고 종료 시 폐기합니다. WAR 빌드 후 Docker 환경에서 아래처럼 두 DB를 따로 확인할 수 있습니다. `TOMCAT_JDK`는 빌드 JDK에 맞추세요.
+MySQL 8.0.46, PostgreSQL 17.6, MariaDB 11.4.14 각각 저장소의 DDL·DML로 임시 DB를 초기화하고 전체 JUnit과 Tomcat HTTPS 검증을 같은 DB에서 실행합니다. 임시 포트는 루프백에만 연결하고 종료 시 컨테이너와 데이터를 폐기합니다. CI는 18개 조합의 공통컴포넌트 테스트 ID와 전체 테스트 ID를 각각 대조합니다.
 
-```sh
-TOMCAT_JDK=17 bash .github/security7/tomcat.sh postgres
-TOMCAT_JDK=17 bash .github/security7/tomcat.sh maria
-```
-
-`mysql` 인수는 포크 CI가 시작한 전용 컨테이너에 테스트 데이터를 추가하므로 기존 개발 DB에는 사용하지 마세요.
+두 번째 인수인 Boot 버전을 생략하면 기존 WAR의 HTTPS 검증만 실행합니다. 별도로 초기화한 로컬 테스트 DB로 JUnit을 실행할 때는 `python3 .github/security7/verify.py 4.2.1 --db postgres --port 5432`처럼 지정하세요. 기본값은 MySQL입니다.
 
 ## 공통컴포넌트 구동 방법
 

@@ -22,14 +22,7 @@ import org.springframework.web.context.WebApplicationContext;
 @ExtendWith(SpringExtension.class)
 @TestMethodOrder(MethodOrderer.MethodName.class)
 
-@ActiveProfiles({ "mysql", "dummy" })
-//@ActiveProfiles({ "oracle", "dummy" })
-//@ActiveProfiles({ "altibase", "dummy" })
-//@ActiveProfiles({ "tibero", "dummy" })
-//@ActiveProfiles({ "cubrid", "dummy" })
-//@ActiveProfiles({ "maria", "dummy" })
-//@ActiveProfiles({ "postgres", "dummy" })
-//@ActiveProfiles({ "goldilocks", "dummy" })
+@ActiveProfiles(value = "dummy", resolver = DatabaseProfiles.class)
 
 @WebAppConfiguration
 

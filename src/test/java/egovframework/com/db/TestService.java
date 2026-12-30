@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.test.context.ActiveProfiles;
+import egovframework.com.test.DatabaseProfiles;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.junit.jupiter.SpringExtension;
 import org.springframework.test.context.web.WebAppConfiguration;
@@ -46,7 +47,7 @@ import egovframework.com.uss.olh.hpc.service.HpcmVO;
 })
 
 @WebAppConfiguration
-@ActiveProfiles({"mysql","session"})
+@ActiveProfiles(value = "session", resolver = DatabaseProfiles.class)
 @Slf4j
 public class TestService {
 

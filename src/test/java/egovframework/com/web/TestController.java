@@ -10,6 +10,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.test.context.ActiveProfiles;
+import egovframework.com.test.DatabaseProfiles;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.junit.jupiter.SpringExtension;
 import org.springframework.test.context.web.WebAppConfiguration;
@@ -50,8 +51,7 @@ import org.springframework.web.context.WebApplicationContext;
 		"file:src/main/webapp/WEB-INF/config/egovframework/springmvc/egov-com-servlet.xml"
 })
 @WebAppConfiguration
-//@Profile("mysql")
-@ActiveProfiles({"mysql","session"})
+@ActiveProfiles(value = "session", resolver = DatabaseProfiles.class)
 @Slf4j
 public class TestController {
 

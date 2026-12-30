@@ -63,14 +63,16 @@ def verify_war(boot, framework, security, batch):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('boot', choices=VERSIONS)
-    boot = parser.parse_args().boot
+    parser.add_argument('--db', choices=['mysql', 'postgres', 'maria'], default='mysql')
+    parser.add_argument('--port', type=int)
+    args = parser.parse_args()
     with tempfile.TemporaryDirectory() as work:
         # Maven 부모와 Cloud·AI 등 동반 버전은 실행환경의 스타터 검증기와 함께 선택합니다.
-        starters = baseline(Path(work)) if boot == '4.1.4' else RUNTIME / 'Boot'
-        verify(boot, starters)
+        starters = baseline(Path(work)) if args.boot == '4.1.4' else RUNTIME / 'Boot'
+        verify(args.boot, starters, args.db, args.port)
 
 
-def verify(boot, starters):
+def verify(boot, starters, db, port):
     framework, security, junit, micrometer, tracing, batch = VERSIONS[boot]
     versions = {
         'spring.boot': boot, 'spring.framework': framework,
@@ -80,12 +82,16 @@ def verify(boot, starters):
         # jackson.version은 Jackson 2와 3의 BOM에서 공유하므로 전역 재정의하지 않습니다.
         'jakarta.servlet': '6.1.0', 'jakarta.annotation': '3.0.0',
     }
-    subprocess.run(['mvn', '-B', '-ntp', '-f', str(HERE / 'pom.xml'),
+    db_args = [f'-Degov.test.db={db}']
+    if port is not None:
+        db_args.append(f'-Degov.test.port={port}')
+    subprocess.run(['mvn', '-B', '-ntp', '-f', str(HERE / 'pom.xml'), *db_args,
                     f'-Dstarter.reactor={os.path.relpath(starters, HERE)}',
                     *(f'-D{k}.version={v}' for k, v in versions.items()),
                     '-Ptest', '-DskipTests=false', '-DfailIfNoTests=true', 'clean', 'verify'], check=True)
     verify_war(boot, framework, security, batch)
     cases = test_ids(COMMON, 1366)
+    (COMMON / 'target/common-tests.txt').write_text(''.join(t + '\n' for t in sorted(cases)), encoding='utf-8')
     security_tests = sum(case.startswith(('egovframework.com.security.',
                           'egovframework.com.uat.uia.filter.EgovSpringSecurityLoginFilterTest#')) for case in cases)
     batch_tests = sum(case.startswith('egovframework.com.ext.easybatch.item.') for case in cases)

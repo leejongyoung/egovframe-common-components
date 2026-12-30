@@ -8,6 +8,7 @@ import org.egovframe.rte.fdl.property.EgovPropertyService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.test.context.ActiveProfiles;
+import egovframework.com.test.DatabaseProfiles;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.junit.jupiter.SpringExtension;
 import org.springframework.test.context.web.WebAppConfiguration;
@@ -42,7 +43,7 @@ import lombok.extern.slf4j.Slf4j;
 //								"classpath*:egovframework/spring/com/property/context-*.xml"})
 
 @WebAppConfiguration
-@ActiveProfiles({"mysql","session"})
+@ActiveProfiles(value = "session", resolver = DatabaseProfiles.class)
 @Slf4j
 public class TestProperties {
 

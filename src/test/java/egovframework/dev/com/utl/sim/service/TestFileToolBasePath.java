@@ -11,6 +11,7 @@ import java.util.Vector;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.test.context.ActiveProfiles;
+import egovframework.com.test.DatabaseProfiles;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.junit.jupiter.SpringExtension;
 
@@ -49,7 +50,7 @@ import lombok.extern.slf4j.Slf4j;
 		}
 )
 //@ComponentScan(basePackages = { "egovframework.dev" })
-@ActiveProfiles({ "mysql", "dummy" })
+@ActiveProfiles(value = "dummy", resolver = DatabaseProfiles.class)
 @Slf4j
 @ExtendWith(SpringExtension.class)
 public class TestFileToolBasePath {

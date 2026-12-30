@@ -17,13 +17,7 @@ import lombok.extern.slf4j.Slf4j;
 @Slf4j
 @ExtendWith(SpringExtension.class)
 
-//@ActiveProfiles({ "altibase", "dummy" })
-//@ActiveProfiles({ "cubrid", "dummy" })
-//@ActiveProfiles({ "maria", "dummy" })
-@ActiveProfiles({ "mysql", "dummy" })
-//@ActiveProfiles({ "oracle", "dummy" })
-//@ActiveProfiles({ "postgres", "dummy" })
-//@ActiveProfiles({ "tibero", "dummy" })
+@ActiveProfiles(value = "dummy", resolver = DatabaseProfiles.class)
 
 @Transactional
 public class EgovTestV1 {

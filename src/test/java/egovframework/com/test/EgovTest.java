@@ -9,7 +9,7 @@ import org.springframework.transaction.annotation.Transactional;
 @ExtendWith(SpringExtension.class)
 @ContextConfiguration(locations = { "classpath*:egovframework/spring/com/context-*.xml",
 		"classpath*:egovframework/spring/com/idgn/context-*.xml" })
-@ActiveProfiles({ "mysql", "dummy" })
+@ActiveProfiles(value = "dummy", resolver = DatabaseProfiles.class)
 @Transactional
 public class EgovTest {
 }

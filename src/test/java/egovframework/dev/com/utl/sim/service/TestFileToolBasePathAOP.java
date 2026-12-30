@@ -15,6 +15,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.test.context.ActiveProfiles;
+import egovframework.com.test.DatabaseProfiles;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.junit.jupiter.SpringExtension;
 
@@ -35,7 +36,7 @@ import lombok.extern.slf4j.Slf4j;
  *
  */
 @ContextConfiguration(classes = TestFileToolBasePathAOP.TestConfig.class)
-@ActiveProfiles({ "mysql", "dummy" })
+@ActiveProfiles(value = "dummy", resolver = DatabaseProfiles.class)
 @Slf4j
 @ExtendWith(SpringExtension.class)
 public class TestFileToolBasePathAOP {

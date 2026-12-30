@@ -28,7 +28,7 @@ import lombok.extern.slf4j.Slf4j;
 @Slf4j
 @ExtendWith(SpringExtension.class)
 @ContextConfiguration(classes = { ComponentScanTest_FileManageDAO.class })
-@ActiveProfiles({ "mysql", "dummy" })
+@ActiveProfiles(value = "dummy", resolver = DatabaseProfiles.class)
 class ComponentScanTest_FileManageDAO {
 
 	@Autowired

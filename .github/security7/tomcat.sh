@@ -44,40 +44,46 @@ start() {
   return 1
 }
 
-# MySQL은 JUnit에서 사용한 CI 전용 DB입니다. 나머지는 DB 포트를 공개하지 않고
-# Tomcat과 네트워크를 공유합니다. 호스트에는 HTTPS 포트만 임시로 연결합니다.
+# JUnit은 루프백 임시 포트로, Tomcat은 같은 네트워크의 DB로 접속합니다.
+port=3306
 case "$1" in
   mysql)
-    network=host
-    url=https://127.0.0.1:8080
-    client=(docker exec -i mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -N -B -u"$MYSQL_USER" "$MYSQL_DATABASE"')
-    start "$war" ROOT.war 503 init-crypto-key.sh
+    fixture=$(docker run -d -p 127.0.0.1::8080 -p "127.0.0.1::$port" \
+      -e MYSQL_RANDOM_ROOT_PASSWORD=yes -e MYSQL_DATABASE=com -e MYSQL_USER=com -e MYSQL_PASSWORD=com01 \
+      mysql:8.0.46 --lower-case-table-names=1 --max-connections=1000)
+    client=(docker exec -i "$fixture" sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -h127.0.0.1 -N -B --default-character-set=utf8mb4 -ucom com')
     ;;
   postgres)
-    fixture=$(docker run -d -p 127.0.0.1::8080 -e POSTGRES_DB=com -e POSTGRES_USER=com \
-      -e POSTGRES_PASSWORD=com01 -e POSTGRES_INITDB_ARGS=--encoding=UTF8 postgres:17.6-alpine)
+    port=5432
+    fixture=$(docker run -d -p 127.0.0.1::8080 -p "127.0.0.1::$port" -e POSTGRES_DB=com -e POSTGRES_USER=com \
+      -e POSTGRES_PASSWORD=com01 -e POSTGRES_INITDB_ARGS=--encoding=UTF8 postgres:17.6-alpine -c max_connections=500)
     client=(docker exec -i "$fixture" sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -h 127.0.0.1 -X -qAt -v ON_ERROR_STOP=1 -U com -d com')
     ;;
   maria)
-    fixture=$(docker run -d -p 127.0.0.1::8080 -e MARIADB_RANDOM_ROOT_PASSWORD=yes \
+    fixture=$(docker run -d -p 127.0.0.1::8080 -p "127.0.0.1::$port" -e MARIADB_RANDOM_ROOT_PASSWORD=yes \
       -e MARIADB_DATABASE=com -e MARIADB_USER=com -e MARIADB_PASSWORD=com01 mariadb:11.4.14 \
       --lower-case-table-names=1 --max-connections=500 --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci)
     client=(docker exec -i "$fixture" sh -c 'MYSQL_PWD="$MARIADB_PASSWORD" mariadb -h127.0.0.1 -N -B --default-character-set=utf8mb4 -ucom com')
     ;;
   *) echo 'Expected mysql, postgres or maria' >&2; exit 2 ;;
 esac
-if [[ -n $fixture ]]; then
-  network="container:$fixture"
-  url="https://$(docker port "$fixture" 8080/tcp)"
-  for attempt in {1..60}; do
-    if "${client[@]}" <<< 'SELECT 1' >/dev/null 2>&1; then break; fi
-    sleep 2
-  done
-  "${client[@]}" < "script/ddl/$1/com_DDL_$1.sql"
-  "${client[@]}" < "script/dml/$1/com_DML_$1.sql"
-fi
+network="container:$fixture"
+url="https://$(docker port "$fixture" 8080/tcp)"
+for attempt in {1..60}; do
+  if "${client[@]}" <<< 'SELECT 1' >/dev/null 2>&1; then break; fi
+  sleep 2
+done
+"${client[@]}" < "script/ddl/$1/com_DDL_$1.sql"
+"${client[@]}" < "script/dml/$1/com_DML_$1.sql"
 version=$("${client[@]}" <<< 'SELECT VERSION()')
 echo "Database: $1 ($version)"
+if [[ -n ${2:-} ]]; then
+  address=$(docker port "$fixture" "$port/tcp")
+  python3 .github/security7/verify.py "$2" --db "$1" --port "${address##*:}"
+fi
+if [[ $1 == mysql ]]; then
+  start "$war" ROOT.war 503 init-crypto-key.sh
+fi
 "${client[@]}" <<'SQL'
 INSERT INTO COMTNROLEINFO VALUES ('ci-admin', 'CI admin', '/sec/ram/EgovAuthorList[.]do', '', 'url', '0', CURRENT_TIMESTAMP);
 INSERT INTO COMTNAUTHORROLERELATE VALUES ('ROLE_ADMIN', 'ci-admin', CURRENT_TIMESTAMP);
