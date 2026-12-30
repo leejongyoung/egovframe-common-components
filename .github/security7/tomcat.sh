@@ -63,12 +63,12 @@ start() {
           # 세 계정은 백업 전에 한 번만 생성하며 복원 후에는 로그인 화면에서 다시 인증합니다.
           (umask 077; python3 .github/security7/tomcat.py --policy-members "${client[@]}" > "$stage/policy-members.json")
           check_policy candidate "${client[@]}"
-        elif [[ $5 == edited ]]; then
-          check_policy edited "${client[@]}"
         elif [[ $5 == restored ]]; then
           check_policy restored "${client[@]}" --source "${original_client[@]}"
+        elif [[ $5 != previous ]]; then
+          check_policy "$5" "${client[@]}"
         fi
-        if [[ -n ${PREVIOUS_WAR:-} && $5 != edited ]]; then
+        if [[ -n ${PREVIOUS_WAR:-} && $5 =~ ^(previous|candidate|restored)$ ]]; then
           node .github/security7/browser.mjs "$url" "$db" "$5" "$stage/member.json" "$spki" "${client[@]}"
         fi
       fi
@@ -201,6 +201,14 @@ JOIN COMTNFILEDETAIL d ON f.ATCH_FILE_ID=d.ATCH_FILE_ID
 WHERE f.USE_AT='Y' AND q.QESTN_SJ IN ('첨부 복구 candidate', '첨부 복구 restored')
 ORDER BY q.QESTN_SJ, d.FILE_SN;
 SQL
+  # 게시글이 없어진 뒤에도 남는 미사용 묶음과 상세를 활성 목록과 별도로 대조합니다.
+  "${client[@]}" > "$stage/$1.inactive" <<'SQL'
+SELECT CONCAT(f.ATCH_FILE_ID, '|', d.FILE_SN, '|', d.FILE_STRE_COURS, '|',
+              d.STRE_FILE_NM, '|', d.ORIGNL_FILE_NM, '|', d.FILE_SIZE)
+FROM COMTNFILE f JOIN COMTNFILEDETAIL d ON f.ATCH_FILE_ID=d.ATCH_FILE_ID
+WHERE f.USE_AT='N' AND NOT EXISTS (SELECT 1 FROM COMTNFAQINFO q WHERE q.ATCH_FILE_ID=f.ATCH_FILE_ID)
+ORDER BY f.ATCH_FILE_ID, d.FILE_SN;
+SQL
   storage ro sh -c 'sha256sum FAQ_*' > "$stage/$1.sha256"
   "${client[@]}" <<< "SELECT COUNT(*) FROM COMTNMEMOTODO WHERE WRTER_ID='ciMemo00000000000000';" > "$stage/$1.total"
   # 복원 후에도 관리자 매핑은 유지되고 회원에게 부여했던 권한은 없어야 합니다.
@@ -209,7 +217,7 @@ SQL
 
 compare_snapshot() {
   local part
-  for part in counts memo files sha256 policy; do
+  for part in counts methods memo files inactive sha256 policy total; do
     cmp "$stage/$1.$part" "$stage/$2.$part"
   done
 }
@@ -243,6 +251,15 @@ check_original() (
   compare_snapshot "$1" "$2"
 )
 
+# 원본 불변 확인을 마친 복원본만 다음 백업의 원본으로 승격합니다.
+promote_copy() {
+  docker rm -fv "$original" >/dev/null
+  original=
+  docker volume rm "$uploads" >/dev/null
+  uploads=$recovered
+  recovered=
+}
+
 start "$stage/previous" ROOT 200 'id="loginForm"' previous
 backup > "$stage/before.dump"
 test -s "$stage/before.dump"
@@ -251,17 +268,19 @@ restore_checkpoint edited reopened
 start "$stage/ROOT" ROOT 200 'id="loginForm"' edited
 check_original edited preserved
 
-# 삭제를 수행한 첫 복원본을 다음 백업의 원본으로 사용합니다.
-docker rm -fv "$original" >/dev/null
-original=
-docker volume rm "$uploads" >/dev/null
-uploads=$recovered
-recovered=
+promote_copy
 restore_checkpoint source restored
 prepare_spring6 "$ROLLBACK_WAR" "$stage/restored"
 start "$stage/restored" ROOT 200 'id="loginForm"' restored
 snapshot written
+start "$stage/ROOT" ROOT 200 'id="loginForm"' removed
 check_original source unchanged
+
+promote_copy
+restore_checkpoint removed recovered
+start "$stage/restored" ROOT 200 'id="loginForm"' recovered
+snapshot recreated
+check_original removed intact
 python3 .github/security7/recovery.py "$stage"
 mkdir -p target/ops/counts
 mv "$stage"/*.counts "$stage"/*.methods target/ops/counts/

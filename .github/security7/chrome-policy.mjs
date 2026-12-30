@@ -6,7 +6,7 @@ import { checkAttachments } from './attachments.mjs';
 
 const [base, db, spki, phase, ...commands] = process.argv.slice(2);
 const restored = phase === 'restored';
-assert.ok(['candidate', 'edited', 'restored'].includes(phase));
+assert.ok(['candidate', 'edited', 'restored', 'removed', 'recovered'].includes(phase));
 const split = commands.indexOf('--source');
 assert.equal(split > 0, restored);
 const active = restored ? commands.slice(0, split) : commands;
@@ -135,7 +135,7 @@ async function verifyPolicy() {
 
 try {
   let report;
-  if (phase === 'edited') {
+  if (phase !== 'candidate' && !restored) {
     const admin = await signIn(accounts[0]);
     const attachments = await checkAttachments(admin.page, base, out, phase);
     await visit(admin.page, adminList, 200);

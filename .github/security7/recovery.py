@@ -50,15 +50,16 @@ for phase in ('previous', 'candidate', 'restored'):
         raise SystemExit(f'{phase}: 이전 메모의 ID가 바뀌었습니다.')
     records = current
 
-snapshots = ('edited', 'reopened', 'preserved', 'source', 'restored', 'written', 'unchanged')
+after_delete = ('removed', 'recovered', 'recreated', 'intact')
+snapshots = ('edited', 'reopened', 'preserved', 'source', 'restored', 'written', 'unchanged') + after_delete
 roles = {name: (stage / f'{name}.policy').read_text().strip() for name in snapshots}
 if any(value != 'ROLE_ADMIN' for value in roles.values()):
     raise SystemExit(f'복원 전후 ci-main 권한이 관리자 전용이 아닙니다: {roles}')
 counts = {name: int((stage / f'{name}.total').read_text()) for name in snapshots}
-if any(count != (3 if name == 'written' else 2) for name, count in counts.items()):
+if any(count != (3 if name == 'written' or name in after_delete else 2) for name, count in counts.items()):
     raise SystemExit(f'복원 전후 회원 메모 개수가 다릅니다: {counts}')
 policies = {}
-for phase in ('candidate', 'edited', 'restored'):
+for phase in ('candidate', 'edited', 'restored', 'removed', 'recovered'):
     folder = Path('target/chrome')
     if phase != 'candidate':
         folder /= phase
@@ -86,14 +87,41 @@ if len(edited) != 3 or source != edited[1:] or len(written) != 4 or written[:2] 
 if len({tuple(row.split('|')[1:3]) for row in edited}) != 1:
     raise SystemExit('수정본이 기존 FAQ와 첨부 그룹을 공유하지 않습니다.')
 
-# FILE_SN 순서로 원본과 대조합니다. 삭제된 파일이 볼륨에만 남아도 실패합니다.
+# 게시글 전체 삭제는 개별 첨부 삭제와 달리 묶음만 비활성화하고 상세와 실물은 남깁니다.
+deleted = policies['removed']['attachments']
+recovered = policies['recovered']['attachments']
+if deleted != final or recovered['restored'] != final['restored']:
+    raise SystemExit('게시글 삭제 전 또는 복원 후 다른 FAQ의 다운로드 결과가 다릅니다.')
+inactive = {name: (stage / f'{name}.inactive').read_text().splitlines() for name in snapshots}
+retained = ['|'.join(row.split('|')[2:8]) for row in source]
+for name, rows in inactive.items():
+    if rows != (retained if name in after_delete else []):
+        raise SystemExit(f'{name}: 삭제한 FAQ의 미사용 첨부 상세 불일치')
+survivor = written[2:]
+recreated = (stage / 'recreated.files').read_text().splitlines()
+if (stage / 'removed.files').read_text().splitlines() != survivor or len(recreated) != 4 or recreated[2:] != survivor:
+    raise SystemExit('게시글 삭제·재등록 후 다른 FAQ의 첨부가 달라졌습니다.')
+new_group = {tuple(row.split('|')[:3]) for row in recreated[:2]}
+if len(new_group) != 1:
+    raise SystemExit('재등록한 파일이 같은 FAQ와 묶음에 속하지 않습니다.')
+title, faq_id, group_id = new_group.pop()
+if title != '첨부 복구 candidate' or any(faq_id == r.split('|')[1] or group_id == r.split('|')[2] for r in written):
+    raise SystemExit('같은 제목으로 재등록한 FAQ가 기존 글이나 첨부 묶음을 재사용했습니다.')
+
+# 삭제 전 다운로드와 저장명을 기준으로 미사용 파일까지 빠짐없이 대조합니다.
 physical = {}
 for name, rows, downloads in [('edited', edited, created['updated']), ('source', source, final['candidate']),
-                              ('written', written, final['candidate'] + final['restored'])]:
+                              ('written', written, final['candidate'] + final['restored']),
+                              ('removed', survivor, final['restored']),
+                              ('recreated', recreated, recovered['recreated'] + recovered['restored'])]:
     stored = {}
+    for row, item in zip(inactive[name], final['candidate'] if name in after_delete else [], strict=True):
+        stored[row.split('|')[3]] = item['sha256']
     for row, item in zip(rows, downloads, strict=True):
         title, _, _, _, folder, filename, original, size, answer = row.split('|')
-        expected_answer = '첨부 변경을 반영한 답변' if title == '첨부 복구 candidate' else '복구 답변 restored'
+        expected_answer = '복구 답변 restored'
+        if title == '첨부 복구 candidate':
+            expected_answer = '복구 답변 recreated' if name == 'recreated' else '첨부 변경을 반영한 답변'
         if folder != '/upload/allinone' or filename in stored or answer != expected_answer:
             raise SystemExit(f'{name}: FAQ 본문 또는 첨부 메타데이터 불일치: {original}')
         if item['name'] != original or item['size'] != int(size):
@@ -103,6 +131,8 @@ for name, rows, downloads in [('edited', edited, created['updated']), ('source',
     if stored != actual:
         raise SystemExit(f'{name}: FAQ 저장 파일과 다운로드 결과가 다릅니다.')
     physical[name] = len(actual)
+for name in ('recovered', 'intact'):
+    physical[name] = len((stage / f'{name}.sha256').read_text().splitlines())
 
 previous = Path(os.environ['PREVIOUS_WAR'])
 rollback = Path(os.environ['ROLLBACK_WAR'])
@@ -137,6 +167,11 @@ result = {
     'attachment_metadata_sha256': digest(stage / 'source.files'),
     'edited_metadata_sha256': digest(stage / 'edited.files'),
     'stored_file_counts': physical,
+    'inactive_attachment_counts': {name: len(rows) for name, rows in inactive.items()},
+    'inactive_metadata_sha256': digest(stage / 'removed.inactive'),
+    'retained_files': {item['name']: item['sha256'] for item in final['candidate']},
+    'faq_ids': {'deleted': source[0].split('|')[1], 'recreated': faq_id},
+    'attachment_group_ids': {'deleted': source[0].split('|')[2], 'recreated': group_id},
     'deleted_file_sha256': created['candidate'][0]['sha256'],
     'ci_main_roles': roles,
     'policy_phases': list(policies),
