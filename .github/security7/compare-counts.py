@@ -32,6 +32,10 @@ def compare():
         'recreated': (2, 3, 6),
         'cleaned': (2, 2, 4),
         'inspected': (2, 2, 4),
+        'memoUpdated': (2, 2, 4),
+        'memoDeleted': (2, 2, 4),
+        'memoChecked': (2, 2, 4),
+        'memoRead': (2, 2, 4),
     }
     for phase, expected in expected_rows.items():
         raw = folder / f'{phase}.counts'
@@ -50,6 +54,8 @@ def compare():
     for before, after, calls in [
         ('written', 'removed', ('deleteFaq', 'deleteAllFileInf')),
         ('removed', 'recreated', ('insertFaq', 'insertFileInfs')),
+        ('written', 'memoUpdated', ('updateMemoTodo',)),
+        ('memoUpdated', 'memoDeleted', ('deleteMemoTodo',)),
     ]:
         for method in calls:
             if logs[after].get(method, 0) - logs[before].get(method, 0) != 1:
@@ -61,6 +67,9 @@ def compare():
         'removed': ('recovered', 'intact'),
         'recreated': ('preclean', 'untouched', 'retained'),
         'cleaned': ('postclean', 'stable'),
+        'memoUpdated': ('memoReopened', 'memoKept', 'memoReverted'),
+        'memoDeleted': ('memoGone', 'memoIntact'),
+        'memoChecked': ('memoStable',),
     }
     for original, (_, _, expected) in expected_rows.items():
         unused = 2 if original in ('removed', 'recreated') else 0

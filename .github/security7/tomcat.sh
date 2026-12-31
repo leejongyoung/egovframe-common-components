@@ -65,11 +65,16 @@ start() {
           check_policy candidate "${client[@]}"
         elif [[ $5 == restored ]]; then
           check_policy restored "${client[@]}" --source "${original_client[@]}"
-        elif [[ $5 != previous ]]; then
+        elif [[ $5 != previous && $5 != memo* ]]; then
           check_policy "$5" "${client[@]}"
         fi
-        if [[ -n ${PREVIOUS_WAR:-} && $5 =~ ^(previous|candidate|restored)$ ]]; then
-          node .github/security7/browser.mjs "$url" "$db" "$5" "$stage/member.json" "$spki" "${client[@]}"
+        local member_phase=$5
+        if [[ $5 == rewound ]]; then member_phase=memoEdit; fi
+        if [[ -n ${PREVIOUS_WAR:-} && $member_phase =~ ^(previous|candidate|restored|memoEdit|memoDelete|memoAbsent|memoRecovered)$ ]]; then
+          node .github/security7/browser.mjs "$url" "$db" "$member_phase" "$stage/member.json" "$spki" "${client[@]}"
+          if [[ $member_phase == memo* ]]; then
+            check_policy "$member_phase" "$stage/member.json" "${client[@]}" --source "${original_client[@]}"
+          fi
         fi
       fi
       docker rm -f "$server" >/dev/null
@@ -345,6 +350,25 @@ restore_archive recreated retained
 promote_copy
 restore_archive written rewound
 start "$stage/ROOT" ROOT 200 'id="loginForm"' rewound
+
+# 일반회원의 수정본을 복제한 뒤 복원본에서만 메모를 삭제합니다.
+promote_copy
+restore_checkpoint memoUpdated memoReopened
+start "$stage/ROOT" ROOT 200 'id="loginForm"' memoDelete
+save_checkpoint memoDeleted
+check_original memoUpdated memoKept
+
+# 삭제 후와 직전의 백업을 서로 다른 DB에 복원하고 Spring 6에서 다시 엽니다.
+promote_copy
+restore_archive memoDeleted memoGone
+start "$stage/restored" ROOT 200 'id="loginForm"' memoAbsent
+snapshot memoChecked
+check_original memoDeleted memoIntact
+promote_copy
+restore_archive memoUpdated memoReverted
+start "$stage/restored" ROOT 200 'id="loginForm"' memoRecovered
+snapshot memoRead
+check_original memoChecked memoStable
 python3 .github/security7/recovery.py "$stage"
 mkdir -p target/ops/counts
 mv "$stage"/*.counts "$stage"/*.rows "$stage"/*.methods target/ops/counts/

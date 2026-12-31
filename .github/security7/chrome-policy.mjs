@@ -5,13 +5,15 @@ import { chromium } from 'playwright-core';
 import { checkAttachments } from './attachments.mjs';
 
 const [base, db, spki, phase, ...commands] = process.argv.slice(2);
+const memo = ['memoEdit', 'memoDelete', 'memoAbsent', 'memoRecovered'].includes(phase);
 const restored = phase === 'restored';
-assert.ok(['candidate', 'edited', 'restored', 'removed', 'recovered', 'postclean', 'fallback', 'rewound'].includes(phase));
-const split = commands.indexOf('--source');
-assert.equal(split > 0, restored);
-const active = restored ? commands.slice(0, split) : commands;
-const source = restored ? commands.slice(split + 1) : null;
+assert.ok(memo || ['candidate', 'edited', 'restored', 'removed', 'recovered', 'postclean', 'fallback', 'rewound'].includes(phase));
 const accounts = JSON.parse(readFileSync(0, 'utf8'));
+if (memo) accounts[2] = JSON.parse(readFileSync(commands.shift(), 'utf8'));
+const split = commands.indexOf('--source');
+assert.equal(split > 0, restored || memo);
+const active = split < 0 ? commands : commands.slice(0, split);
+const source = split < 0 ? null : commands.slice(split + 1);
 const login = '/uat/uia/egovLoginUsr.do';
 const content = '/EgovContent.do';
 const main = '/uat/uia/actionMain.do';
@@ -84,6 +86,42 @@ async function save(page, row, flag) {
   assert.equal(new URL(refreshed.url()).searchParams.get('searchKeyword'), 'ROLE_USER');
 }
 
+const memoList = '/cop/smt/mtm/selectMemoTodoList.do';
+const memoTitle = key => `운영회귀 ${db} ${key}`;
+
+function expectedMemos() {
+  const result = JSON.parse(readFileSync(`target/ops/${phase}.json`, 'utf8'));
+  assert.equal(result.db, db);
+  assert.equal(result.phase, phase);
+  const keys = ['previous', 'restored'];
+  if (phase === 'memoEdit' || phase === 'memoRecovered') keys.push('updated');
+  assert.deepEqual(Object.keys(result.records).sort(), keys);
+  return result.records;
+}
+
+async function checkMemoList(page, keys, label) {
+  await visit(page, memoList, 200);
+  const table = page.locator('.board_list');
+  const titles = await table.locator('tbody a').allInnerTexts();
+  assert.deepEqual(titles.sort(), keys.map(memoTitle).sort(), label);
+  if (!keys.length) await table.locator('tbody td[colspan="5"]').waitFor();
+  await table.screenshot({ path: `${out}/${label}.png` });
+  return titles.length;
+}
+
+// 다른 회원이 로그아웃한 후에도 작성자 세션에서 메모 본문과 원래 ID를 다시 확인합니다.
+async function readMemos(page, records) {
+  const observed = {};
+  for (const key of Object.keys(records)) {
+    if (page.url() !== base + memoList) await visit(page, memoList, 200);
+    await page.getByRole('link', { name: memoTitle(key), exact: true }).click();
+    await page.getByText(`한글 메모 ${db} ${key} - 저장과 복원`, { exact: true }).waitFor();
+    observed[key] = await page.locator('input[name=todoId]').inputValue();
+  }
+  assert.deepEqual(observed, records);
+  return observed;
+}
+
 async function checkMember(member, status) {
   const { page } = member;
   const access = await visit(page, main, status);
@@ -96,6 +134,8 @@ async function checkMember(member, status) {
 
 async function verifyPolicy() {
   const [admin, first, second] = await Promise.all(accounts.map(signIn));
+  const records = memo ? expectedMemos() : null;
+  const memoVisibility = memo ? {} : undefined;
   await visit(admin.page, adminList, 200);
   await admin.page.locator('tr').filter({ has: admin.page.getByText('ROLE_USER', { exact: true }) })
     .locator('a[onclick*="fncSelectAuthorRole"]').click();
@@ -104,15 +144,23 @@ async function verifyPolicy() {
     const row = await roleRow(admin.page);
     const flag = await row.locator('select[name=regYn]').inputValue();
     const assigned = roles(active);
-    const original = restored ? roles(source) : undefined;
+    const original = source ? roles(source) : undefined;
     assert.equal(flag, expected === 200 ? 'Y' : 'N');
     assert.deepEqual(assigned, flag === 'Y' ? ['ROLE_ADMIN', 'ROLE_USER'] : ['ROLE_ADMIN']);
-    if (restored) assert.deepEqual(original, ['ROLE_ADMIN'], `source DB: ${stage}`);
+    if (source) assert.deepEqual(original, ['ROLE_ADMIN'], `source DB: ${stage}`);
     await row.screenshot({ path: `${out}/${stage}.png` });
     const members = await Promise.all([first, second].map(member => checkMember(member, expected)));
     stages.push({ stage, flag, assigned, original, members });
+    if (memo) {
+      const [other, writer] = await Promise.all([
+        checkMemoList(first.page, [], `${stage}-other`),
+        checkMemoList(second.page, Object.keys(records), `${stage}-writer`),
+      ]);
+      memoVisibility[stage] = { other, writer };
+    }
     if (stage !== 'revoked') await save(admin.page, row, stage === 'before' ? 'Y' : 'N');
   }
+  if (memo) await visit(first.page, content, 200);
   await first.page.locator(logout).click();
   await first.page.locator('#loginForm').waitFor();
   const denied = await first.page.goto(base + adminList);
@@ -120,14 +168,22 @@ async function verifyPolicy() {
   assert.equal((await denied.request().redirectedFrom().response()).status(), 302);
   await first.page.locator('#loginForm').waitFor();
   await checkMember(second, 403);
-  const attachments = await checkAttachments(admin.page, base, out, phase);
+  let attachments, memoRecords;
+  if (memo) {
+    await checkMemoList(second.page, Object.keys(records), 'writer-after-logout');
+    memoRecords = await readMemos(second.page, records);
+    await visit(second.page, content, 200);
+    await identity(second);
+  } else {
+    attachments = await checkAttachments(admin.page, base, out, phase);
+  }
   await visit(admin.page, adminList, 200);
   await first.page.screenshot({ path: `${out}/logged-out.png` });
   await second.page.screenshot({ path: `${out}/still-signed-in.png` });
   const logins = [admin, first, second].map(session => session.logins);
   assert.deepEqual(logins, [1, 1, 1]);
   if (errors.length) throw errors[0];
-  const report = { db, phase, chrome: browser.version(), stages, logins, attachments, pageErrors: errors.length, afterLogout: {
+  const report = { db, phase, chrome: browser.version(), stages, logins, attachments, memoRecords, memoVisibility, pageErrors: errors.length, afterLogout: {
     first: new URL(denied.url()).pathname, second: second.user, admin: new URL(admin.page.url()).pathname,
   } };
   return report;
@@ -135,7 +191,7 @@ async function verifyPolicy() {
 
 try {
   let report;
-  if (phase !== 'candidate' && !restored) {
+  if (phase !== 'candidate' && !restored && !memo) {
     const admin = await signIn(accounts[0]);
     const attachments = await checkAttachments(admin.page, base, out, phase);
     await visit(admin.page, adminList, 200);

@@ -6,8 +6,8 @@ import { chromium } from 'playwright-core';
 const [base, db, phase, memberFile, spki, client, ...args] = process.argv.slice(2);
 const { user, password } = JSON.parse(readFileSync(memberFile, 'utf8'));
 const stages = ['previous', 'candidate', 'restored'];
-assert.ok(stages.includes(phase));
-const expected = stages.slice(0, stages.indexOf(phase) + 1);
+const lifecycle = ['memoEdit', 'memoDelete', 'memoAbsent', 'memoRecovered'];
+assert.ok(stages.includes(phase) || lifecycle.includes(phase));
 const title = key => `운영회귀 ${db} ${key}`;
 const body = key => `한글 메모 ${db} ${key} - 저장과 복원`;
 const list = '/cop/smt/mtm/selectMemoTodoList.do';
@@ -20,7 +20,13 @@ page.setDefaultTimeout(20000);
 const errors = [];
 const reloads = { _top: 0, _left: 0 };
 page.on('framenavigated', frame => { if (Object.hasOwn(reloads, frame.name())) reloads[frame.name()]++; });
-page.on('dialog', dialog => dialog.type() === 'confirm' ? dialog.accept() : dialog.dismiss());
+const dialogs = [];
+let cancel = false;
+page.on('dialog', dialog => {
+  const accept = dialog.type() === 'confirm' && !cancel;
+  dialogs.push({ type: dialog.type(), message: dialog.message(), accept });
+  return accept ? dialog.accept() : dialog.dismiss();
+});
 page.on('pageerror', error => errors.push(error));
 const screenshot = name => page.screenshot({ path: `target/ops/${phase}-${name}.png` });
 
@@ -38,14 +44,18 @@ async function login(frame) {
   assert.ok((await frame.locator('body').innerText()).includes(`${user}(${user})`));
 }
 
+function query(input) {
+  return execFileSync(client, args, { input: input + '\n', encoding: 'utf8' }).trim();
+}
+
 async function detail(frame, key) {
   await frame.getByRole('link', { name: title(key), exact: true }).click();
   await frame.getByText(body(key), { exact: true }).waitFor();
   await frame.getByText(title(key), { exact: true }).waitFor();
   const id = await frame.locator('input[name=todoId]').inputValue();
   assert.match(id, /^[A-Za-z0-9_-]+$/);
-  const input = `SELECT COUNT(*) FROM COMTNMEMOTODO WHERE TODO_ID='${id}' AND TODO_SJ='${title(key)}' AND TODO_CN='${body(key)}' AND WRTER_ID='${user}';\n`;
-  assert.equal(execFileSync(client, args, { input, encoding: 'utf8' }).trim(), '1', key);
+  assert.equal(query(`SELECT COUNT(*) FROM COMTNMEMOTODO WHERE TODO_ID='${id}' AND TODO_SJ='${title(key)}'
+    AND TODO_CN='${body(key)}' AND WRTER_ID='${user}';`), '1', key);
   return id;
 }
 
@@ -80,10 +90,19 @@ async function checkFrames() {
   return frameReloads;
 }
 
-try {
-  await visit('/uat/uia/egovLoginUsr.do');
-  await login(page.mainFrame());
-  await visit(list);
+const links = page.locator('.board_list tbody a');
+
+async function search(key, found) {
+  await page.locator('select[name=searchCnd]').selectOption('0');
+  await page.locator('input[name=searchWrd]').fill(title(key));
+  await page.locator('input.s_btn').click();
+  if (found) await page.getByRole('link', { name: title(key), exact: true }).waitFor();
+  else await page.locator('.board_list tbody td[colspan="5"]').waitFor();
+  assert.equal(await links.count(), found ? 1 : 0);
+}
+
+async function register() {
+  const expected = stages.slice(0, stages.indexOf(phase) + 1);
   const records = {};
   for (const key of expected.slice(0, -1)) {
     records[key] = await detail(page, key);
@@ -98,25 +117,103 @@ try {
   await page.locator('#todoBeginHour').selectOption({ index: 9 });
   await page.locator('#todoEndHour').selectOption({ index: 10 });
   await page.locator('input.s_submit').click();
-  const links = page.locator('.board_list tbody a');
   await links.first().waitFor();
   assert.equal(await links.count(), expected.length);
   await screenshot('list');
-  await page.locator('select[name=searchCnd]').selectOption('0');
-  await page.locator('input[name=searchWrd]').fill(title(phase));
-  await page.locator('input.s_btn').click();
-  await links.first().waitFor();
-  assert.equal(await links.count(), 1);
+  await search(phase, true);
   records[phase] = await detail(page, phase);
   assert.equal(new Set(Object.values(records)).size, expected.length);
   await screenshot('detail');
+  return records;
+}
+
+async function editMemo(id) {
+  assert.equal(await detail(page, 'candidate'), id);
+  await page.locator('input[onclick*="fn_egov_update_memotodo"]').click();
+  const date = await page.locator('#todoDe').inputValue();
+  assert.match(date, /^\d{4}-\d\d-\d\d$/);
+  await page.locator('#todoNm').fill(title('updated'));
+  await page.locator('#todoCn').fill(body('updated'));
+  await page.locator('#todoBeginHour').selectOption('13');
+  await page.locator('#todoBeginMin').selectOption('15');
+  await page.locator('#todoEndHour').selectOption('12');
+  const save = page.locator('input.s_submit');
+  await save.click();
+  assert.equal(dialogs.at(-1)?.type, 'alert');
+  assert.match(dialogs.at(-1).message, /할일종료시분/);
+  assert.equal(query(`SELECT COUNT(*) FROM COMTNMEMOTODO WHERE TODO_ID='${id}' AND TODO_SJ='${title('candidate')}'
+    AND TODO_CN='${body('candidate')}' AND TODO_BEGIN_TIME='${date}0900' AND TODO_END_TIME='${date}1000';`), '1');
+  await page.locator('#todoEndHour').selectOption('14');
+  await page.locator('#todoEndMin').selectOption('45');
+  await save.click();
+  await page.getByRole('link', { name: title('updated'), exact: true }).waitFor();
+  assert.equal(dialogs.at(-1)?.accept, true);
+  await search('candidate', false);
+  await visit(list);
+  return date;
+}
+
+async function changeMemo() {
+  const { records } = JSON.parse(readFileSync('target/ops/restored.json', 'utf8'));
+  const id = records.candidate;
+  assert.match(id, /^[A-Za-z0-9_-]+$/);
+  const date = phase === 'memoEdit' ? await editMemo(id)
+    : JSON.parse(readFileSync('target/ops/memoEdit.json', 'utf8')).date;
+  const remaining = {};
+  if (phase !== 'memoAbsent') {
+    await search('updated', true);
+    assert.equal(await detail(page, 'updated'), id);
+    const time = (await page.locator('.wTable tr').first().locator('td').innerText()).replace(/\s+/g, '');
+    assert.equal(time, `${date}13:15~14:45`);
+    const stored = `SELECT COUNT(*) FROM COMTNMEMOTODO WHERE TODO_ID='${id}' AND WRTER_ID='${user}'
+      AND LAST_UPDUSR_ID='${user}' AND TODO_BEGIN_TIME='${date}1315' AND TODO_END_TIME='${date}1445';`;
+    assert.equal(query(stored), '1');
+    await screenshot('updated');
+    if (phase === 'memoDelete') {
+      const remove = page.locator('a[onclick*="fn_egov_delete_memotodo"]');
+      cancel = true;
+      await remove.click();
+      cancel = false;
+      assert.equal(dialogs.at(-1)?.type, 'confirm');
+      assert.equal(dialogs.at(-1).accept, false);
+      assert.equal(query(stored), '1');
+      await remove.click();
+      await page.locator('.board_list').waitFor();
+      assert.equal(dialogs.at(-1)?.accept, true);
+    } else {
+      remaining.updated = id;
+    }
+    await visit(list);
+  }
+  if (!remaining.updated) {
+    assert.equal(query(`SELECT COUNT(*) FROM COMTNMEMOTODO WHERE TODO_ID='${id}';`), '0');
+    await search('updated', false);
+    await screenshot('absent');
+    await visit(list);
+  }
+  assert.equal(await links.count(), remaining.updated ? 3 : 2);
+  await screenshot('list');
+  for (const key of ['previous', 'restored']) {
+    remaining[key] = await detail(page, key);
+    assert.equal(remaining[key], records[key]);
+    await visit(list);
+  }
+  return { records: remaining, date, dialogs };
+}
+
+try {
+  await visit('/uat/uia/egovLoginUsr.do');
+  await login(page.mainFrame());
+  await visit(list);
+  const registration = stages.includes(phase);
+  const result = registration ? { records: await register() } : await changeMemo();
   await visit('/EgovContent.do');
   await page.locator(logout).click();
   await page.locator('#loginForm').waitFor();
   await page.waitForLoadState('load');
-  const frameReloads = await checkFrames();
+  if (registration) result.frameReloads = await checkFrames();
   if (errors.length) throw errors[0];
-  const report = { db, phase, chrome: browser.version(), records, frameReloads, pageErrors: errors.length };
+  const report = { db, phase, chrome: browser.version(), ...result, pageErrors: errors.length };
   writeFileSync(`target/ops/${phase}.json`, JSON.stringify(report) + '\n');
   console.log('Chrome:', JSON.stringify(report));
 } finally {

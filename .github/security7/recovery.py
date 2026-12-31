@@ -54,15 +54,51 @@ before_cleanup = ('recreated', 'preclean', 'untouched', 'retained')
 after_cleanup = ('cleaned', 'postclean', 'inspected', 'stable')
 after_delete = ('removed', 'recovered', 'intact') + before_cleanup
 snapshots = ('edited', 'reopened', 'preserved', 'source', 'restored', 'written', 'unchanged') + after_delete + after_cleanup + ('rewound',)
+memo_edited = ('memoUpdated', 'memoReopened', 'memoKept', 'memoReverted', 'memoRead')
+memo_deleted = ('memoDeleted', 'memoGone', 'memoChecked', 'memoIntact', 'memoStable')
+snapshots += memo_edited + memo_deleted
 roles = {name: (stage / f'{name}.policy').read_text().strip() for name in snapshots}
 if any(value != 'ROLE_ADMIN' for value in roles.values()):
     raise SystemExit(f'복원 전후 ci-main 권한이 관리자 전용이 아닙니다: {roles}')
 counts = {name: int((stage / f'{name}.total').read_text()) for name in snapshots}
-if any(count != (2 if name in ('edited', 'reopened', 'preserved', 'source', 'restored', 'unchanged') else 3)
+if any(count != (2 if name in ('edited', 'reopened', 'preserved', 'source', 'restored', 'unchanged') + memo_deleted else 3)
        for name, count in counts.items()):
     raise SystemExit(f'복원 전후 회원 메모 개수가 다릅니다: {counts}')
+# 제목과 일정이 바뀌어도 수정 대상의 ID는 유지되고, 다른 두 메모의 모든 열은 불변입니다.
+survivors = {key: records[key] for key in ('previous', 'restored')}
+updated = {**survivors, 'updated': records['candidate']}
+memo_phases = ('memoEdit', 'memoDelete', 'memoAbsent', 'memoRecovered')
+memo_records = {}
+for phase in memo_phases:
+    browser = json.loads((ops / f'{phase}.json').read_text())
+    expected = updated if phase in ('memoEdit', 'memoRecovered') else survivors
+    if browser['phase'] != phase or browser['db'] != report['db'] or browser['records'] != expected or browser['pageErrors']:
+        raise SystemExit(f'{phase}: 메모 수정·삭제·복원 결과가 다릅니다.')
+    memo_records[phase] = browser['records']
+
+
+def memo_rows(name):
+    separator = '|' if report['db'] == 'postgres' else '\t'
+    return {line.split(separator, 1)[0]: line for line in (stage / f'{name}.memo').read_text().splitlines()}
+
+
+original_memos = memo_rows('rewound')
+edited_memos = memo_rows('memoUpdated')
+target = records['candidate']
+if original_memos.keys() != edited_memos.keys() or original_memos[target] == edited_memos[target]:
+    raise SystemExit('메모 수정 시 대상 ID가 바뀌었거나 내용이 그대로입니다.')
+deleted_memos = {key: row for key, row in original_memos.items() if key != target}
+if deleted_memos != {key: row for key, row in edited_memos.items() if key != target}:
+    raise SystemExit('메모 수정 중 다른 행이 달라졌습니다.')
+for name in memo_edited + memo_deleted:
+    if memo_rows(name) != (edited_memos if name in memo_edited else deleted_memos):
+        raise SystemExit(f'{name}: 복원 후 메모 원문 불일치')
+    for suffix in ('files', 'sha256'):
+        if (stage / f'{name}.{suffix}').read_bytes() != (stage / f'written.{suffix}').read_bytes():
+            raise SystemExit(f'{name}: 메모 처리 중 FAQ 첨부가 변경됐습니다.')
+
 policies = {}
-for phase in ('candidate', 'edited', 'restored', 'removed', 'recovered', 'postclean', 'fallback', 'rewound'):
+for phase in ('candidate', 'edited', 'restored', 'removed', 'recovered', 'postclean', 'fallback', 'rewound') + memo_phases:
     folder = Path('target/chrome')
     if phase != 'candidate':
         folder /= phase
@@ -70,6 +106,14 @@ for phase in ('candidate', 'edited', 'restored', 'removed', 'recovered', 'postcl
     if policy['phase'] != phase or policy['db'] != report['db']:
         raise SystemExit(f'{phase}: Chrome 권한 검증 대상 불일치')
     policies[phase] = policy
+for phase in memo_phases:
+    result = policies[phase]
+    baseline = policies['restored']
+    if result['memoRecords'] != memo_records[phase] or result['pageErrors']:
+        raise SystemExit(f'{phase}: 다른 회원 로그아웃 후 작성자의 메모 조회 불일치')
+    if (result['stages'] != baseline['stages'] or result['logins'] != baseline['logins']
+            or result['afterLogout'] != {**baseline['afterLogout'], 'second': 'ciMemo'.ljust(20, '0')}):
+        raise SystemExit(f'{phase}: 권한 재적재·원본 DB 또는 로그아웃 분리 결과 불일치')
 for key in ('logins', 'afterLogout'):
     if policies['candidate'][key] != policies['restored'][key]:
         raise SystemExit(f'복귀 후 세션 검증 결과 불일치: {key}')
@@ -193,6 +237,7 @@ result = {
     'counts_sha256': hashlib.sha256(rows).hexdigest(),
     'memo_sha256': hashlib.sha256((stage / 'source.memo').read_bytes()).hexdigest(),
     'member_memos': counts,
+    'memo_rows_sha256': {name: digest(stage / f'{name}.memo') for name in snapshots},
     'attachment_counts': {name: len((stage / f'{name}.files').read_text().splitlines()) for name in snapshots},
     'attachment_metadata_sha256': digest(stage / 'source.files'),
     'edited_metadata_sha256': digest(stage / 'edited.files'),
