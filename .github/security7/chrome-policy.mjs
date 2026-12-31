@@ -6,7 +6,7 @@ import { checkAttachments } from './attachments.mjs';
 
 const [base, db, spki, phase, ...commands] = process.argv.slice(2);
 const restored = phase === 'restored';
-assert.ok(['candidate', 'edited', 'restored', 'removed', 'recovered', 'rewound'].includes(phase));
+assert.ok(['candidate', 'edited', 'restored', 'removed', 'recovered', 'postclean', 'fallback', 'rewound'].includes(phase));
 const split = commands.indexOf('--source');
 assert.equal(split > 0, restored);
 const active = restored ? commands.slice(0, split) : commands;

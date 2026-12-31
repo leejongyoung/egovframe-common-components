@@ -108,7 +108,7 @@ MySQL 8.0.46, PostgreSQL 17.6, MariaDB 11.4.14 각각 저장소의 DDL·DML로 �
 
 최신 WAR에서 관리자와 두 일반회원이 별도 Chrome 환경으로 한 번씩 로그인합니다. 관리자가 권한관리 화면에서 `ROLE_USER`의 `ci-main`을 등록했다 해제하면 두 회원 모두 재로그인 없이 `403 → 200 → 403`으로 바뀌어야 합니다. 매 단계에서 화면·DB·두 회원의 응답과 별도 관리자 전용 주소의 403을 확인합니다. 한 회원이 로그아웃한 뒤에도 다른 회원과 관리자의 로그인이 유지돼야 합니다. 결과는 `target/chrome`에 저장합니다.
 
-`test/common-boot4-faq-delete`의 CI는 앞선 18개 조합마다 Spring 6.2.19-egov.2 전환 전 WAR, 현재 WAR와 네 차례의 복원본을 검증합니다. 전환 전·전환 후·첫 Spring 6 복귀 시 Chrome에서 일반회원의 로그인·한글 메모 등록·검색·상세 조회·로그아웃과 프레임 메뉴·재로그인을 확인합니다. 첨부 개별 삭제, 게시글 삭제, 같은 제목 재등록과 삭제 전 복원 단계에서는 관리자만 로그인합니다. 처리되지 않은 JavaScript 예외가 한 건이라도 있으면 실패합니다.
+`test/common-boot4-faq-cleanup`의 CI는 앞선 18개 조합마다 Spring 6.2.19-egov.2 전환 전 WAR, 현재 WAR와 시점별 복원본을 검증합니다. 전환 전·전환 후·첫 Spring 6 복귀 시 Chrome에서 일반회원의 로그인·한글 메모 등록·검색·상세 조회·로그아웃과 프레임 메뉴·재로그인을 확인합니다. 첨부 개별 삭제, 게시글 삭제, 같은 제목 재등록과 정리 전후 복원 단계에서는 관리자만 로그인합니다. 처리되지 않은 JavaScript 예외가 한 건이라도 있으면 실패합니다.
 
 두 Spring 6 WAR에 [PR #1420](https://github.com/eGovFramework/egovframe-common-components/pull/1420)의 로그인·본문 JSP를 Maven 패키징 전에 반영합니다. 현재 WAR 소스에 포함된 두 JSP를 전용 빌드 사본으로 복사하고, WAR 내부와 실제 배포본에서 [5319302f6d](https://github.com/leejongyoung/egovframe-common-components/commit/5319302f6d9bd217e45066b550cc099217f80195)의 SHA-256과 대조합니다.
 
@@ -142,6 +142,10 @@ bash .github/security7/tomcat.sh maria 4.2.1
 개별 삭제한 파일은 첨부 상세 행, 다운로드 링크, 저장소에서 모두 사라져야 합니다. 반면 Spring 7에서 FAQ 게시글 전체를 삭제하면 게시글 행은 사라지고 첨부 묶음만 미사용(`USE_AT=N`)으로 바뀝니다. 남은 상세 두 행과 실제 파일 두 개는 백업에도 포함됩니다. 게시글 삭제는 파일 영구 삭제가 아닙니다.
 
 세 번째 복원 후 Spring 6에서 삭제한 제목의 검색 결과가 비어 있는지 확인하고 다른 FAQ의 두 파일을 다시 내려받습니다. 같은 제목으로 새 글을 작성해도 글과 첨부 묶음의 ID가 새로 발급되고 새 파일만 보여야 합니다. 원본과 복원본의 DB 연결, 파일명·크기·SHA-256은 `target/ops/recovery.json`과 `target/chrome` 아래 단계별 `policy.json`에서 확인하세요. `removed`와 `recovered` 폴더에는 삭제 직후와 복귀 후 검색 결과도 남습니다.
+
+재등록 후의 백업(`recreated`)을 별도 DB와 볼륨에 복원한 뒤 Tomcat을 중지한 상태에서 **이 시험에서 삭제한 FAQ의 미사용 첨부만** 정리합니다. 운영용 일괄 삭제 기능이 아닙니다. 정리 전 복원본(`preclean`)에서 미사용 묶음 한 개, 상세 두 행과 파일 두 개를 제거하고 원본(`untouched`)을 다시 대조합니다.
+
+정리 후 백업(`cleaned`)은 새 DB와 빈 볼륨에 복원합니다. Spring 7과 Spring 6에서 두 글의 활성 파일 네 개를 각각 내려받습니다. `target/chrome/postclean`과 `target/chrome/fallback`에서 결과를 확인하세요. 복원 직후(`postclean`), 조회 후(`inspected`), 원본 재확인(`stable`) 모두 정리한 파일이 없어야 합니다. 반면 정리 **전** 백업을 다시 복원하면(`retained`) 미사용 파일 두 개도 돌아옵니다. 현재 저장소의 정리가 기존 백업을 변경하지는 않습니다.
 
 마지막에는 게시글을 삭제하기 직전(`written`)의 DB와 파일 백업을 새 DB와 빈 볼륨에 복원합니다. Boot 4에서 원래 두 FAQ의 답변과 파일 네 개를 다시 확인합니다. 같은 제목으로 재등록한 글의 첨부나 앞서 개별 삭제한 파일이 섞이면 실패합니다. `target/chrome/rewound`에서 두 상세 화면과 다운로드 결과를, `target/ops/recovery.json`의 `faq_rows_sha256`에서 복원 전후 FAQ 행의 해시를 확인하세요.
 

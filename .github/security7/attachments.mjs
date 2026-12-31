@@ -112,6 +112,12 @@ async function edit(page, base, count) {
 
 export async function checkAttachments(page, base, out, phase) {
   const downloads = {};
+  if (phase === 'postclean' || phase === 'fallback') {
+    for (const key of ['restored', 'recreated']) {
+      downloads[key] = await detail(page, base, out, key, files(key), key);
+    }
+    return downloads;
+  }
   const original = files('candidate');
   const updated = [...original, revised];
   const remaining = updated.slice(1);

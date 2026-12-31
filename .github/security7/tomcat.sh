@@ -269,6 +269,41 @@ promote_copy() {
   recovered=
 }
 
+# 이 실행에서 삭제한 FAQ의 첨부만 정리합니다. Tomcat이 중지된 일회용 복원본 전용입니다.
+clean_fixture() {
+  local group id sn folder file rest
+  local -a targets=()
+  [[ -z $server && $fixture != "$original" && $store == "$recovered" && $store != "$uploads" ]]
+  cut -d '|' -f 3-8 "$stage/source.files" > "$stage/deleted-group"
+  cmp "$stage/deleted-group" "$stage/preclean.inactive"
+  group=$(cut -d '|' -f 1 "$stage/preclean.inactive" | sort -u)
+  [[ $group =~ ^FILE_[0-9]+$ ]]
+  while IFS='|' read -r id sn folder file rest; do
+    [[ $folder == /upload/allinone && $file =~ ^FAQ_[0-9]+$ ]]
+    targets+=("$file")
+  done < "$stage/preclean.inactive"
+  [[ ${#targets[@]} == 2 && ${targets[0]} != "${targets[1]}" ]]
+  # 다른 묶음에 같은 저장명이 있으면 삭제하지 않습니다.
+  local refs
+  refs=$("${client[@]}" <<< "SELECT COUNT(*) FROM COMTNFILEDETAIL WHERE STRE_FILE_NM IN ('${targets[0]}','${targets[1]}');")
+  [[ $refs == 2 ]]
+  "${client[@]}" <<SQL
+START TRANSACTION;
+DELETE FROM COMTNFILEDETAIL
+WHERE ATCH_FILE_ID='$group' AND STRE_FILE_NM IN ('${targets[0]}','${targets[1]}')
+  AND EXISTS (SELECT 1 FROM COMTNFILE WHERE ATCH_FILE_ID='$group' AND USE_AT='N')
+  AND NOT EXISTS (SELECT 1 FROM COMTNFAQINFO WHERE ATCH_FILE_ID='$group');
+DELETE FROM COMTNFILE
+WHERE ATCH_FILE_ID='$group' AND USE_AT='N'
+  AND NOT EXISTS (SELECT 1 FROM COMTNFAQINFO WHERE ATCH_FILE_ID='$group')
+  AND NOT EXISTS (SELECT 1 FROM COMTNFILEDETAIL WHERE ATCH_FILE_ID='$group');
+COMMIT;
+SQL
+  refs=$("${client[@]}" <<< "SELECT COUNT(*) FROM COMTNFILE WHERE ATCH_FILE_ID='$group';")
+  [[ $refs == 0 ]]
+  storage rw rm -- "${targets[@]}"
+}
+
 start "$stage/previous" ROOT 200 'id="loginForm"' previous
 backup > "$stage/before.dump"
 test -s "$stage/before.dump"
@@ -288,10 +323,24 @@ check_original source unchanged
 promote_copy
 restore_checkpoint removed recovered
 start "$stage/restored" ROOT 200 'id="loginForm"' recovered
-snapshot recreated
+save_checkpoint recreated
 check_original removed intact
 
-# 같은 제목으로 재등록한 다음에야 삭제 전 백업을 별도 DB·볼륨에 되돌립니다.
+promote_copy
+restore_archive recreated preclean
+clean_fixture
+check_original recreated untouched
+
+promote_copy
+restore_checkpoint cleaned postclean
+start "$stage/ROOT" ROOT 200 'id="loginForm"' postclean
+start "$stage/restored" ROOT 200 'id="loginForm"' fallback
+snapshot inspected
+check_original cleaned stable
+
+# 정리 전 백업에는 미사용 파일이, 게시글 삭제 전 백업에는 원래 게시글이 남아야 합니다.
+promote_copy
+restore_archive recreated retained
 promote_copy
 restore_archive written rewound
 start "$stage/ROOT" ROOT 200 'id="loginForm"' rewound
