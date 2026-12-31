@@ -1,0 +1,69 @@
+name: Security 7 login sessions in the common WAR
+
+on:
+  push:
+    branches: [integration/security7-login-session]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  war:
+    if: github.repository == 'leejongyoung/egovframe-common-components'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: egovframe-common-components
+    strategy:
+      fail-fast: false
+      matrix:
+        # 세 DB를 두 Boot 버전에서 한 번씩 확인합니다.
+        include:
+          - { java: '17', boot: '4.1.4', db: mysql }
+          - { java: '21', boot: '4.1.4', db: postgres }
+          - { java: '25', boot: '4.1.4', db: maria }
+          - { java: '17', boot: '4.2.1', db: postgres }
+          - { java: '21', boot: '4.2.1', db: maria }
+          - { java: '25', boot: '4.2.1', db: mysql }
+    name: Boot ${{ matrix.boot }} / JDK ${{ matrix.java }} / ${{ matrix.db }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: egovframe-common-components
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: leejongyoung/egovframe-runtime
+          ref: 580c794ab2aaedd443d89c7b58e55f9d9afdbbcb
+          path: egovframe-runtime
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+          cache: maven
+          cache-dependency-path: |
+            egovframe-common-components/pom.xml
+            egovframe-common-components/.github/security7/pom.xml
+            egovframe-runtime/pom.xml
+            egovframe-runtime/Foundation/org.egovframe.rte.fdl.*/pom.xml
+            egovframe-runtime/Boot/**/pom.xml
+            egovframe-runtime/Parent/*/pom.xml
+      - name: Install PDF, Chrome and font dependencies
+        timeout-minutes: 20
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libreoffice-writer poppler-utils fonts-noto-cjk
+          google-chrome --version
+          npm install --no-save --no-package-lock --ignore-scripts playwright-core@1.66.1
+      - name: Build the WAR and verify login sessions on Tomcat 11
+        env:
+          TOMCAT_JDK: ${{ matrix.java }}
+        run: bash .github/security7/tomcat.sh '${{ matrix.db }}' '${{ matrix.boot }}'
+      - uses: actions/upload-artifact@v6
+        with:
+          name: tests-${{ matrix.java }}-${{ matrix.boot }}-${{ matrix.db }}
+          path: egovframe-common-components/target/tests.txt
+          if-no-files-found: error

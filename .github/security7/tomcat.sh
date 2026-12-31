@@ -65,6 +65,8 @@ start() {
           check_policy candidate "${client[@]}"
         elif [[ $5 == restored ]]; then
           check_policy restored "${client[@]}" --source "${original_client[@]}"
+        elif [[ $5 == replace || $5 == reject ]]; then
+          python3 .github/security7/sessions.py "$stage/tls/server.crt" "$url" "$5" "${client[@]}"
         elif [[ $5 != previous && $5 != memo* && $5 != overlap* ]]; then
           check_policy "$5" "${client[@]}"
         fi
@@ -172,6 +174,14 @@ spki=$(openssl x509 -in "$stage/tls/server.crt" -pubkey -noout |
   openssl pkey -pubin -outform der | openssl dgst -sha256 -binary | openssl base64 -A)
 if [[ -z ${PREVIOUS_WAR:-} ]]; then
   start "$stage/ROOT" ROOT 200 'id="loginForm"' candidate
+  # 기본값은 기존 세션을 만료하고, 설정을 켜면 새 로그인을 거부합니다.
+  security="$stage/ROOT/WEB-INF/classes/egovframework/egovProps/conf/egov-security-config.properties"
+  grep -Fxq 'errorIfMaximumExceeded = false' "$security"
+  start "$stage/ROOT" ROOT 200 'id="loginForm"' replace
+  sed -i.bak 's/^errorIfMaximumExceeded = false$/errorIfMaximumExceeded = true/' "$security"
+  rm "$security.bak"
+  grep -Fxq 'errorIfMaximumExceeded = true' "$security"
+  start "$stage/ROOT" ROOT 200 'id="loginForm"' reject
   exit 0
 fi
 
