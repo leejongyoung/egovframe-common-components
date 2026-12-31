@@ -8,6 +8,8 @@
     <modules>
         <module>../../../egovframe-runtime/Foundation/org.egovframe.rte.fdl.logging</module>
         <module>../../../egovframe-runtime/Foundation/org.egovframe.rte.fdl.string</module>
+        <module>../../../egovframe-runtime/Foundation/org.egovframe.rte.fdl.cmmn</module>
+        <module>../../../egovframe-runtime/Foundation/org.egovframe.rte.fdl.access</module>
         <module>../../../egovframe-runtime/Foundation/org.egovframe.rte.fdl.security</module>
         <module>${starter.reactor}</module>
         <module>../..</module>

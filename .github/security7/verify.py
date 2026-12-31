@@ -14,6 +14,8 @@ RUNTIME = COMMON.parent / 'egovframe-runtime'
 sys.path.insert(0, str(RUNTIME))
 from Boot.verify import baseline
 FDL = RUNTIME / 'Foundation/org.egovframe.rte.fdl.security'
+ACCESS = RUNTIME / 'Foundation/org.egovframe.rte.fdl.access'
+CMMN = RUNTIME / 'Foundation/org.egovframe.rte.fdl.cmmn'
 STRING = RUNTIME / 'Foundation/org.egovframe.rte.fdl.string'
 LOGGING = RUNTIME / 'Foundation/org.egovframe.rte.fdl.logging'
 
@@ -38,7 +40,6 @@ def test_ids(module, minimum):
 
 
 def verify_war(boot, framework, security, batch):
-    jar = FDL / 'target/egovframe-rte-fdl-security-5.1.0.jar'
     with ZipFile(next((COMMON / 'target').glob('*.war'))) as war:
         libs = {Path(name).name for name in war.namelist() if name.startswith('WEB-INF/lib/')}
         for artifact, version in [('spring-boot', boot), ('spring-webmvc', framework),
@@ -50,14 +51,16 @@ def verify_war(boot, framework, security, batch):
             raise SystemExit('FDL 기반 WAR에 보안 스타터가 중복 등록됐습니다.')
         if 'WEB-INF/classes/egovframework/com/cmm/config/CommonSecurityConfiguration.class' in war.namelist():
             raise SystemExit('기존 FDL용 호환 설정이 남았습니다.')
-        if war.read(f'WEB-INF/lib/{jar.name}') != jar.read_bytes():
-            raise SystemExit('WAR의 FDL Security가 리액터 빌드 결과와 다릅니다.')
+        for module in (FDL, ACCESS, CMMN, STRING, LOGGING):
+            jar = module / f"target/egovframe-rte-fdl-{module.name.rsplit('.', 1)[1]}-5.1.0.jar"
+            if war.read(f'WEB-INF/lib/{jar.name}') != jar.read_bytes():
+                raise SystemExit(f'WAR의 {jar.name}이 리액터 빌드 결과와 다릅니다.')
         for name in war.namelist():
             if name.startswith('WEB-INF/classes/') and name.endswith('.class'):
                 with war.open(name) as stream:
                     if int.from_bytes(stream.read(8)[6:], 'big') != 61:
                         raise SystemExit(f'Java 17 바이트코드가 아닙니다: {name}')
-    print('WAR: reactor FDL Security matched, Java 17')
+    print('WAR: reactor FDL jars matched, Java 17')
 
 
 def main():
@@ -90,7 +93,7 @@ def verify(boot, starters, db, port):
                     *(f'-D{k}.version={v}' for k, v in versions.items()),
                     '-Ptest', '-DskipTests=false', '-DfailIfNoTests=true', 'clean', 'verify'], check=True)
     verify_war(boot, framework, security, batch)
-    cases = test_ids(COMMON, 1367)
+    cases = test_ids(COMMON, 1377)
     (COMMON / 'target/common-tests.txt').write_text(''.join(t + '\n' for t in sorted(cases)), encoding='utf-8')
     security_tests = sum(case.startswith(('egovframework.com.security.',
                           'egovframework.com.uat.uia.filter.EgovSpringSecurityLoginFilterTest#')) for case in cases)
@@ -98,8 +101,8 @@ def verify(boot, starters, db, port):
     if security_tests < 38 or batch_tests < 22 or len(cases) - security_tests - batch_tests < 1306:
         raise SystemExit(f'공통컴포넌트 테스트 누락: 전체 {len(cases)}건 중 보안 {security_tests}건, EasyBatch {batch_tests}건')
     print(f'Common security: {security_tests}, EasyBatch: {batch_tests} passed (included in WAR tests)')
-    modules = [(FDL, 48), (STRING, 189), (LOGGING, 40), (starters / 'starter-tests', 2)]
-    for name, count in [('access', 3), ('crypto', 2), ('logging', 18), ('security', 9)]:
+    modules = [(FDL, 56), (ACCESS, 16), (CMMN, 123), (STRING, 189), (LOGGING, 40), (starters / 'starter-tests', 2)]
+    for name, count in [('access', 6), ('crypto', 2), ('logging', 28), ('security', 23)]:
         modules.append((starters / f'org.egovframe.boot.starter.{name}', count))
     for module, minimum in modules:
         for path in (module / 'target/classes').rglob('*.class'):

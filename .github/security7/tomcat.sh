@@ -67,6 +67,8 @@ start() {
           check_policy restored "${client[@]}" --source "${original_client[@]}"
         elif [[ $5 == replace || $5 == reject ]]; then
           python3 .github/security7/sessions.py "$stage/tls/server.crt" "$url" "$5" "${client[@]}"
+        elif [[ $5 == security || $5 == session ]]; then
+          python3 .github/security7/access.py "$stage/tls/server.crt" "$url" "$5" "${client[@]}" < "$stage/policy-members.json"
         elif [[ $5 != previous && $5 != memo* && $5 != overlap* ]]; then
           check_policy "$5" "${client[@]}"
         fi
@@ -182,6 +184,16 @@ if [[ -z ${PREVIOUS_WAR:-} ]]; then
   rm "$security.bak"
   grep -Fxq 'errorIfMaximumExceeded = true' "$security"
   start "$stage/ROOT" ROOT 200 'id="loginForm"' reject
+  start "$stage/ROOT" ROOT 200 'id="loginForm"' security
+  # FDL Access가 권한을 판정하는 세션 인증으로 바꾸고, 관리 화면에만 다른 출처를 허용합니다.
+  servlet="$stage/ROOT/WEB-INF/config/egovframework/springmvc/egov-com-servlet.xml"
+  cors='<mvc:cors><mvc:mapping path="/sec/ram/**" allowed-origins="https://front.example.com" allowed-methods="GET,POST"/></mvc:cors>'
+  sed -i.bak 's/^Globals.Auth = security$/Globals.Auth = session/' "$props"
+  sed -i.bak "s|<mvc:annotation-driven/>|&$cors|" "$servlet"
+  rm "$props.bak" "$servlet.bak"
+  grep -Fxq 'Globals.Auth = session' "$props"
+  grep -Fq "$cors" "$servlet"
+  start "$stage/ROOT" ROOT 200 'id="loginForm"' session
   exit 0
 fi
 

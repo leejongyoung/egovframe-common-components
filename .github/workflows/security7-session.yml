@@ -36,7 +36,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: leejongyoung/egovframe-runtime
-          ref: 580c794ab2aaedd443d89c7b58e55f9d9afdbbcb
+          ref: b8eea98a94c231e2f9db298d05fb7028744cf5b7
           path: egovframe-runtime
           persist-credentials: false
       - uses: actions/setup-java@v6
