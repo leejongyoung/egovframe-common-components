@@ -70,7 +70,10 @@ start() {
         fi
         local member_phase=$5
         if [[ $5 == rewound ]]; then member_phase=memoEdit; fi
-        if [[ -n ${PREVIOUS_WAR:-} && $member_phase =~ ^(previous|candidate|restored|memo.*|overlap.*)$ ]]; then
+        if [[ $member_phase == overlap* ]]; then
+          node .github/security7/browser.mjs "$url" "$db" "$member_phase" "$stage/member.json" "$spki" \
+            "${client[@]}" --source "${original_client[@]}" < "$stage/policy-members.json"
+        elif [[ -n ${PREVIOUS_WAR:-} && $member_phase =~ ^(previous|candidate|restored|memo.*)$ ]]; then
           node .github/security7/browser.mjs "$url" "$db" "$member_phase" "$stage/member.json" "$spki" "${client[@]}"
           if [[ $member_phase == memo* ]]; then
             check_policy "$member_phase" "$stage/member.json" "${client[@]}" --source "${original_client[@]}"

@@ -2,8 +2,12 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { chromium } from 'playwright-core';
+import { checkPolicy } from './chrome-policy.mjs';
 
-const [base, db, phase, memberFile, spki, client, ...args] = process.argv.slice(2);
+const [base, db, phase, memberFile, spki, ...commands] = process.argv.slice(2);
+const split = commands.indexOf('--source');
+const active = split < 0 ? commands : commands.slice(0, split);
+const [client, ...args] = active;
 const { user, password } = JSON.parse(readFileSync(memberFile, 'utf8'));
 const stages = ['previous', 'candidate', 'restored'];
 const lifecycle = ['memoEdit', 'memoDelete', 'memoAbsent', 'memoRecovered'];
@@ -17,6 +21,13 @@ const browser = await chromium.launch({ channel: 'chrome', args: [`--ignore-cert
 const context = await browser.newContext({ locale: 'ko-KR', viewport: { width: 1440, height: 900 } });
 await context.route('**/*', route => route.request().url().startsWith(base + '/') ? route.continue() : route.abort());
 const page = await context.newPage();
+const writer = { page, user, logins: 0 };
+if (overlap.includes(phase)) {
+  assert.ok(split > 0);
+  context.on('request', request => {
+    if (request.method() === 'POST' && request.url() === base + '/uat/uia/actionLogin.do') writer.logins++;
+  });
+}
 const errors = [];
 const reloads = { _top: 0, _left: 0 };
 page.on('framenavigated', frame => { if (Object.hasOwn(reloads, frame.name())) reloads[frame.name()]++; });
@@ -277,7 +288,6 @@ async function overlappingMemos() {
         writes.push({ window, opened, saved: current, status, time: intervals[current] });
       }
     }
-    await other.close();
     remaining[current] = id;
   } else if (phase === 'overlapDelete') {
     const edit = observe(await context.newPage());
@@ -293,8 +303,6 @@ async function overlappingMemos() {
       writes.push({ action, status });
       await screenshot(`${action}-${status}`, tab);
     }
-    await edit.close();
-    await duplicate.close();
   } else if (phase === 'overlapRecovered') {
     await checkVersion(page, 'secondA', id, date);
     remaining.secondA = id;
@@ -318,6 +326,10 @@ try {
   const registration = stages.includes(phase);
   const result = registration ? { records: await register() }
     : lifecycle.includes(phase) ? await changeMemo() : await overlappingMemos();
+  if (overlap.includes(phase)) {
+    // 작성자의 기존 모든 창을 유지한 채 다른 회원과 관리자는 별도 환경에서 로그인합니다.
+    await checkPolicy({ browser, base, db, phase, active, source: commands.slice(split + 1), writer, records: result.records });
+  }
   await visit('/EgovContent.do');
   await page.locator(logout).click();
   await page.locator('#loginForm').waitFor();

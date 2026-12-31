@@ -71,11 +71,16 @@ def compare():
         copies[prefix + 'Updated'] = (prefix + 'Reopened', prefix + 'Kept', prefix + 'Reverted')
         copies[prefix + 'Deleted'] = (prefix + 'Gone', prefix + 'Intact')
         copies[prefix + 'Checked'] = (prefix + 'Stable',)
-    for before, after, changes in [('memoRead', 'overlapUpdated', (4, 0)), ('overlapUpdated', 'overlapDeleted', (0, 1))]:
+    for before, after, changes in [
+        ('memoRead', 'overlapUpdated', (4, 0, 2)),
+        ('overlapUpdated', 'overlapDeleted', (0, 1, 2)),
+        ('overlapDeleted', 'overlapChecked', (0, 0, 2)),
+        ('overlapUpdated', 'overlapRead', (0, 0, 2)),
+    ]:
         actual = tuple(logs[after].get(method, 0) - logs[before].get(method, 0)
-                       for method in ('updateMemoTodo', 'deleteMemoTodo'))
+                       for method in ('updateMemoTodo', 'deleteMemoTodo', 'updateAuthorRoleList'))
         if actual != changes or logs[after].get('insertMemoTodo') != logs[before].get('insertMemoTodo'):
-            raise SystemExit(f'{db}/{after}: 두 창에서 수정·삭제한 메모의 쓰기 횟수가 다릅니다: {actual}')
+            raise SystemExit(f'{db}/{after}: 메모 수정·삭제 또는 권한 변경 횟수가 다릅니다: {actual}')
     for original, (_, _, expected) in expected_rows.items():
         unused = 2 if original in ('removed', 'recreated') else 0
         for phase in (original, *copies.get(original, ())):

@@ -67,15 +67,16 @@ if any(count != (2 if name in ('edited', 'reopened', 'preserved', 'source', 'res
     raise SystemExit(f'복원 전후 회원 메모 개수가 다릅니다: {counts}')
 # 제목과 일정이 바뀌어도 수정 대상의 ID는 유지되고, 다른 두 메모의 모든 열은 불변입니다.
 survivors = {key: records[key] for key in ('previous', 'restored')}
-updated = {**survivors, 'updated': records['candidate']}
-memo_phases = ('memoEdit', 'memoDelete', 'memoAbsent', 'memoRecovered')
+target = records['candidate']
 memo_records = {}
-for phase in memo_phases:
-    browser = json.loads((ops / f'{phase}.json').read_text())
-    expected = updated if phase in ('memoEdit', 'memoRecovered') else survivors
-    if browser['phase'] != phase or browser['db'] != report['db'] or browser['records'] != expected or browser['pageErrors']:
-        raise SystemExit(f'{phase}: 메모 수정·삭제·복원 결과가 다릅니다.')
-    memo_records[phase] = browser['records']
+for prefix, version in [('memo', 'updated'), ('overlap', 'secondA')]:
+    for step in ('Edit', 'Delete', 'Absent', 'Recovered'):
+        phase = prefix + step
+        browser = json.loads((ops / f'{phase}.json').read_text())
+        expected = {**survivors, version: target} if step in ('Edit', 'Recovered') else survivors
+        if browser['phase'] != phase or browser['db'] != report['db'] or browser['records'] != expected or browser['pageErrors']:
+            raise SystemExit(f'{phase}: 메모 수정·삭제·복원 결과가 다릅니다.')
+        memo_records[phase] = expected
 
 
 def memo_rows(name):
@@ -85,7 +86,6 @@ def memo_rows(name):
 
 original_memos = memo_rows('rewound')
 edited_memos = memo_rows('memoUpdated')
-target = records['candidate']
 if original_memos.keys() != edited_memos.keys() or original_memos[target] == edited_memos[target]:
     raise SystemExit('메모 수정 시 대상 ID가 바뀌었거나 내용이 그대로입니다.')
 deleted_memos = {key: row for key, row in original_memos.items() if key != target}
@@ -95,11 +95,6 @@ overlap_rows = memo_rows('overlapUpdated')
 if (overlap_rows.keys() != edited_memos.keys() or overlap_rows[target] == edited_memos[target]
         or any(overlap_rows[key] != row for key, row in deleted_memos.items())):
     raise SystemExit('두 창 편집 후 대상 메모 또는 다른 메모가 예상과 다릅니다.')
-for phase in ('overlapEdit', 'overlapDelete', 'overlapAbsent', 'overlapRecovered'):
-    browser = json.loads((ops / f'{phase}.json').read_text())
-    expected = {**survivors, 'secondA': target} if phase in ('overlapEdit', 'overlapRecovered') else survivors
-    if browser['phase'] != phase or browser['db'] != report['db'] or browser['records'] != expected or browser['pageErrors']:
-        raise SystemExit(f'{phase}: 두 창 편집 후 복원된 메모가 다릅니다.')
 for name in memo_edited + memo_deleted:
     saved = overlap_rows if name.startswith('overlap') else edited_memos
     if memo_rows(name) != (saved if name in memo_edited else deleted_memos):
@@ -109,7 +104,7 @@ for name in memo_edited + memo_deleted:
             raise SystemExit(f'{name}: 메모 처리 중 FAQ 첨부가 변경됐습니다.')
 
 policies = {}
-for phase in ('candidate', 'edited', 'restored', 'removed', 'recovered', 'postclean', 'fallback', 'rewound') + memo_phases:
+for phase in ('candidate', 'edited', 'restored', 'removed', 'recovered', 'postclean', 'fallback', 'rewound', *memo_records):
     folder = Path('target/chrome')
     if phase != 'candidate':
         folder /= phase
@@ -117,14 +112,23 @@ for phase in ('candidate', 'edited', 'restored', 'removed', 'recovered', 'postcl
     if policy['phase'] != phase or policy['db'] != report['db']:
         raise SystemExit(f'{phase}: Chrome 권한 검증 대상 불일치')
     policies[phase] = policy
-for phase in memo_phases:
+for phase, expected in memo_records.items():
     result = policies[phase]
     baseline = policies['restored']
-    if result['memoRecords'] != memo_records[phase] or result['pageErrors']:
+    if result['memoRecords'] != expected or result['pageErrors']:
         raise SystemExit(f'{phase}: 다른 회원 로그아웃 후 작성자의 메모 조회 불일치')
     if (result['stages'] != baseline['stages'] or result['logins'] != baseline['logins']
             or result['afterLogout'] != {**baseline['afterLogout'], 'second': 'ciMemo'.ljust(20, '0')}):
         raise SystemExit(f'{phase}: 권한 재적재·원본 DB 또는 로그아웃 분리 결과 불일치')
+    visibility = {step: {'writer': len(expected), 'other': 0} for step in ('before', 'granted', 'revoked')}
+    if result['memoVisibility'] != visibility:
+        raise SystemExit(f'{phase}: 권한 변경 중 다른 회원과 작성자의 메모 목록 불일치')
+    peers = {'overlapEdit': 1, 'overlapDelete': 2}.get(phase, 0)
+    if peers:
+        windows = [{'stage': step, 'results': [{'access': status, 'admin': 403, 'count': len(expected)}] * peers}
+                   for step, status in [('before', 403), ('granted', 200), ('revoked', 403), ('afterLogout', 403)]]
+        if result['writerWindows'] != windows:
+            raise SystemExit(f'{phase}: 충돌에 참여한 다른 창의 권한 또는 메모 목록 불일치')
 for key in ('logins', 'afterLogout'):
     if policies['candidate'][key] != policies['restored'][key]:
         raise SystemExit(f'복귀 후 세션 검증 결과 불일치: {key}')
