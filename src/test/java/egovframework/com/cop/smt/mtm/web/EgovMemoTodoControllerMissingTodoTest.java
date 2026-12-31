@@ -204,13 +204,15 @@ class EgovMemoTodoControllerMissingTodoTest {
 		}
 
 		@Override
-		public void updateMemoTodo(MemoTodo request) {
+		public boolean updateMemoTodo(MemoTodo request) {
 			updateCount++;
+			return true;
 		}
 
 		@Override
-		public void deleteMemoTodo(MemoTodo request) {
+		public boolean deleteMemoTodo(MemoTodo request) {
 			deleteCount++;
+			return true;
 		}
 
 		@Override

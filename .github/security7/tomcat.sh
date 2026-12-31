@@ -125,6 +125,21 @@ done
 }
 
 start_db
+if [[ -n ${PREVIOUS_WAR:-} ]]; then
+  # 같은 연결에서만 보이는 전환 전 테이블로 기존 행의 이행을 먼저 검증합니다.
+  migrated=$({
+    sed -n '/^CREATE TABLE COMTNMEMOTODO[[:space:]]*$/,/^;/p' "../previous/script/ddl/$db/com_DDL_$db.sql" |
+      sed 's/^CREATE TABLE/CREATE TEMPORARY TABLE/'
+    cat <<'SQL'
+INSERT INTO COMTNMEMOTODO (TODO_ID, TODO_SJ, TODO_BEGIN_TIME, TODO_END_TIME, WRTER_ID, TODO_CN, FRST_REGISTER_ID, FRST_REGIST_PNTTM)
+VALUES ('migration', '이전 제목', '2026-12-310900', '2026-12-311000', 'writer', '이전 본문', 'writer', CURRENT_TIMESTAMP);
+SQL
+    cat script/ddl/upgrade_memo_version.sql
+    echo "SELECT COUNT(*) FROM COMTNMEMOTODO WHERE TODO_ID='migration' AND TODO_SJ='이전 제목' AND TODO_CN='이전 본문' AND TODO_VERSION=0;"
+  } | "${client[@]}")
+  [[ $migrated == 1 ]]
+  echo "Memo migration: $db, existing row preserved at version 0"
+fi
 "${client[@]}" < "script/ddl/$1/com_DDL_$1.sql"
 "${client[@]}" < "script/dml/$1/com_DML_$1.sql"
 version=$("${client[@]}" <<< 'SELECT VERSION()')

@@ -225,6 +225,7 @@ async function checkSurvivors(remaining, records) {
 const intervals = {
   updated: ['13:15', '14:45'], firstA: ['10:05', '11:15'], firstB: ['12:20', '13:30'],
   secondB: ['14:35', '15:45'], secondA: ['16:10', '17:50'],
+  parallelA: ['08:15', '09:05'], parallelB: ['18:05', '19:25'],
 };
 
 async function checkVersion(tab, key, id, date) {
@@ -256,9 +257,23 @@ async function submit(tab, action, expected) {
     tab.waitForResponse(r => r.url() === url && r.request().method() === 'POST'),
     tab.locator(button).click(),
   ]);
-  assert.equal(response.status(), expected, action);
-  await tab.locator(expected === 403 ? '.error p.title' : '.board_list').waitFor();
-  return response.status();
+  const status = response.status();
+  if (expected === undefined) assert.ok(status === 200 || status === 409, `${action}: ${status}`);
+  else assert.equal(status, expected, action);
+  await tab.locator(status === 403 ? '.error p.title' : status === 409 ? '[role=alert]' : '.board_list').waitFor();
+  return status;
+}
+
+async function checkConflict(tab, draft, date) {
+  assert.match(await tab.locator('[role=alert]').innerText(), /요청을 반영하지 않았습니다/);
+  if (draft) {
+    const [start, end] = intervals[draft];
+    const fields = await tab.locator('.wTable td').allInnerTexts();
+    assert.deepEqual(fields, [`${date} ${start} ~ ${end}`, title(draft), body(draft)]);
+  } else {
+    assert.equal(await tab.locator('.wTable').count(), 0);
+  }
+  await screenshot(`conflict-${draft || 'delete'}`, tab);
 }
 
 async function overlappingMemos() {
@@ -271,21 +286,50 @@ async function overlappingMemos() {
     const other = observe(await context.newPage());
     const tabs = { A: page, B: other };
     let current = 'updated';
-    for (const [round, order] of [['first', 'AB'], ['second', 'BA']]) {
-      for (const window of order) {
-        const tab = tabs[window];
-        await visit(list, tab);
-        await checkVersion(tab, current, id, date);
-        await prepareEdit(tab, current, round + window);
-      }
+    const version = () => Number(query(`SELECT TODO_VERSION FROM COMTNMEMOTODO WHERE TODO_ID='${id}';`));
+    assert.equal(version(), 1);
+    for (const [round, order] of [['first', 'AB'], ['second', 'BA'], ['parallel', 'AB']]) {
       const opened = current;
-      for (const window of order) {
-        const tab = tabs[window];
-        const status = await submit(tab, 'update', 200);
-        current = round + window;
-        await checkVersion(tab, current, id, date);
-        await screenshot(current, tab);
-        writes.push({ window, opened, saved: current, status, time: intervals[current] });
+      const before = version();
+      const edits = [...order].map(window => ({ window, tab: tabs[window],
+        draft: round + window }));
+      for (const { tab, draft } of edits) {
+        await visit(list, tab);
+        await checkVersion(tab, opened, id, date);
+        await prepareEdit(tab, opened, draft);
+        assert.equal(await tab.locator('[name=todoVersion]').inputValue(), String(before));
+      }
+      const statuses = round === 'parallel'
+        ? await Promise.all(edits.map(({ tab }) => submit(tab, 'update')))
+        : [await submit(edits[0].tab, 'update', 200), await submit(edits[1].tab, 'update', 409)];
+      assert.deepEqual([...statuses].sort(), [200, 409]);
+      const winner = edits[statuses.indexOf(200)];
+      const rejected = edits[statuses.indexOf(409)];
+      current = winner.draft;
+      assert.equal(version(), before + 1);
+      await checkVersion(winner.tab, current, id, date);
+      await screenshot(current, winner.tab);
+      await checkConflict(rejected.tab, rejected.draft, date);
+      for (const [i, { window, draft }] of edits.entries()) {
+        writes.push({ round, window, opened, draft, saved: current, status: statuses[i], version: before + 1 });
+      }
+      if (round === 'parallel') {
+        // 충돌 화면에서 최신 내용을 다시 읽은 후에만 새 수정이 가능합니다.
+        await rejected.tab.locator('input.s_submit').click();
+        await rejected.tab.getByText(body(current), { exact: true }).waitFor();
+        await prepareEdit(rejected.tab, current, 'secondA');
+        const status = await submit(rejected.tab, 'update', 200);
+        await checkVersion(rejected.tab, 'secondA', id, date);
+        await screenshot('secondA', rejected.tab);
+        assert.equal(version(), before + 2);
+        writes.push({ action: 'reapply', opened: current, saved: 'secondA', status, version: version() });
+        const denied = await submit(winner.tab, 'delete', 409);
+        await checkConflict(winner.tab, null, date);
+        assert.equal(version(), before + 2);
+        await visit(list, winner.tab);
+        await checkVersion(winner.tab, 'secondA', id, date);
+        writes.push({ action: 'delete', opened: current, saved: 'secondA', status: denied, version: version() });
+        current = 'secondA';
       }
     }
     remaining[current] = id;
@@ -305,6 +349,7 @@ async function overlappingMemos() {
     }
   } else if (phase === 'overlapRecovered') {
     await checkVersion(page, 'secondA', id, date);
+    assert.equal(query(`SELECT TODO_VERSION FROM COMTNMEMOTODO WHERE TODO_ID='${id}';`), '5');
     remaining.secondA = id;
     await screenshot('restored');
   }

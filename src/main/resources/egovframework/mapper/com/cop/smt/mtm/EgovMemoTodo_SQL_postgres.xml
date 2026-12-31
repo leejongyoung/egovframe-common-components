@@ -23,6 +23,7 @@
 
 		<result property="frstRegisterPnttm" column="FRST_REGIST_PNTTM"/>
 		<result property="frstRegisterId" column="FRST_REGISTER_ID"/>
+		<result property="todoVersion" column="TODO_VERSION"/>
 		<result property="lastUpdusrPnttm" column="LAST_UPDT_PNTTM"/>
 		<result property="lastUpdusrId" column="LAST_UPDUSR_ID"/>				
 	</resultMap> 
@@ -114,6 +115,7 @@
 			A.TODO_CN,
 			A.FRST_REGIST_PNTTM,
 			A.FRST_REGISTER_ID,
+			A.TODO_VERSION,
 			A.LAST_UPDT_PNTTM,
 			A.LAST_UPDUSR_ID 
 		FROM COMTNMEMOTODO A
@@ -128,6 +130,7 @@
 	<update id="updateMemoTodo" parameterType="egovframework.com.cop.smt.mtm.service.MemoTodo"> 
 		UPDATE COMTNMEMOTODO 
 		SET  
+			TODO_VERSION = TODO_VERSION + 1,
 			TODO_SJ=#{todoNm},
 			TODO_BEGIN_TIME=#{todoBeginTime},
 			TODO_END_TIME=#{todoEndTime},
@@ -135,6 +138,7 @@
 			LAST_UPDT_PNTTM = NOW(),
 			LAST_UPDUSR_ID = #{lastUpdusrId}
 		WHERE TODO_ID = #{todoId}
+		  AND TODO_VERSION = #{todoVersion,jdbcType=NUMERIC}
 	</update>
 	
 	<!-- 메모할일::삭제  -->
@@ -142,6 +146,7 @@
 		
 			DELETE FROM COMTNMEMOTODO 
 			WHERE TODO_ID = #{todoId}
+			  AND TODO_VERSION = #{todoVersion,jdbcType=NUMERIC}
 		
 	</delete>
 	

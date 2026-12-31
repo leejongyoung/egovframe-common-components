@@ -151,6 +151,7 @@ function initCalendar(){
 </div>
 
 	<form:hidden path="todoId" />
+	<form:hidden path="todoVersion" />
 
 	<!-- 검색조건 유지 -->
     <input type="hidden" name="searchWrd" value="<c:out value='${memoTodoVO.searchWrd}'/>" />

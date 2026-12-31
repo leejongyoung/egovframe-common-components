@@ -72,7 +72,8 @@ def compare():
         copies[prefix + 'Deleted'] = (prefix + 'Gone', prefix + 'Intact')
         copies[prefix + 'Checked'] = (prefix + 'Stable',)
     for before, after, changes in [
-        ('memoRead', 'overlapUpdated', (4, 0, 2)),
+        # 충돌한 수정 세 번과 삭제 한 번도 서비스 호출입니다. 실제 저장은 네 번입니다.
+        ('memoRead', 'overlapUpdated', (7, 1, 2)),
         ('overlapUpdated', 'overlapDeleted', (0, 1, 2)),
         ('overlapDeleted', 'overlapChecked', (0, 0, 2)),
         ('overlapUpdated', 'overlapRead', (0, 0, 2)),

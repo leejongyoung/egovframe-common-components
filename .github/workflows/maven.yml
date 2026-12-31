@@ -10,9 +10,9 @@ name: Chrome role reload and session isolation after overlapping memo edits
 
 on:
   push:
-    branches: [ "test/common-boot4-memo-overlap-policy" ]
+    branches: [ "test/common-boot4-memo-optimistic" ]
   pull_request:
-    branches: [ "test/common-boot4-memo-overlap-policy" ]
+    branches: [ "test/common-boot4-memo-optimistic" ]
 
 permissions:
   contents: read

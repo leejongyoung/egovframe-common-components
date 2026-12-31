@@ -123,6 +123,7 @@
 	<div style="clear:both;"></div>
 </div>
 	<form:hidden path="todoId" />
+	<input type="hidden" name="todoVersion" value="<c:out value='${memoTodo.todoVersion}'/>" />
 	
 	<!-- 검색조건 유지 -->
     <input type="hidden" name="searchWrd" value="<c:out value='${memoTodoVO.searchWrd}'/>" />

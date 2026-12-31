@@ -97,8 +97,8 @@ class EgovMemoTodoControllerTest {
 		}
 
 		@Override
-		public void updateMemoTodo(MemoTodo memoTodo) {
-			// 검증 실패 분기에서는 호출되지 않는다.
+		public boolean updateMemoTodo(MemoTodo memoTodo) {
+			throw new AssertionError("검증 실패 후 저장소를 호출했습니다.");
 		}
 
 		@Override
@@ -107,8 +107,8 @@ class EgovMemoTodoControllerTest {
 		}
 
 		@Override
-		public void deleteMemoTodo(MemoTodo memoTodo) {
-			// 검증 실패 분기에서는 호출되지 않는다.
+		public boolean deleteMemoTodo(MemoTodo memoTodo) {
+			throw new AssertionError("검증 실패 후 저장소를 호출했습니다.");
 		}
 
 		@Override

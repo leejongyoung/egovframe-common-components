@@ -28,6 +28,8 @@ public class MemoTodo implements Serializable {
 
 	/** 할일ID */
 	private String todoId;
+	/** 상세·수정 화면을 열었을 때의 버전입니다. 미전송과 최초 버전 0을 구분합니다. */
+	private Long todoVersion;
 	/** 할일제목 */
 	@EgovNullCheck
 	@Size(max=255)
@@ -75,6 +77,14 @@ public class MemoTodo implements Serializable {
 
 	public void setTodoId(String todoId) {
 		this.todoId = todoId;
+	}
+
+	public Long getTodoVersion() {
+		return todoVersion;
+	}
+
+	public void setTodoVersion(Long todoVersion) {
+		this.todoVersion = todoVersion;
 	}
 
 	public String getTodoNm() {

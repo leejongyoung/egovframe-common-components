@@ -50,6 +50,8 @@ import jakarta.validation.Valid;
 @Controller
 public class EgovMemoTodoController {
 
+	private static final String CONFLICT_VIEW = "egovframework/com/cop/smt/mtm/EgovMemoTodoConflict";
+
 	@Resource(name="EgovMemoTodoService")
     protected EgovMemoTodoService memoTodoService;
 
@@ -240,7 +242,9 @@ public class EgovMemoTodoController {
 			memoTodoVO.setTodoEndTime(memoTodoVO.getTodoDe() + memoTodoVO.getTodoEndHour() + memoTodoVO.getTodoEndMin());
 
     		memoTodoVO.setLastUpdusrId(user == null ? "" : EgovStringUtil.isNullToString(user.getUniqId()));
-    		memoTodoService.updateMemoTodo(memoTodoVO);
+			if (!memoTodoService.updateMemoTodo(memoTodoVO)) {
+				return CONFLICT_VIEW;
+			}
 		}
 
 		return "forward:/cop/smt/mtm/selectMemoTodoList.do";
@@ -313,7 +317,9 @@ public class EgovMemoTodoController {
 		MemoTodoVO stored = selectRequiredMemoTodo(memoTodoVO);
 		EgovAuthorizationHelper.assertOwner(stored.getFrstRegisterId());
 
-    	memoTodoService.deleteMemoTodo(memoTodoVO);
+		if (!memoTodoService.deleteMemoTodo(memoTodoVO)) {
+			return CONFLICT_VIEW;
+		}
 		return "forward:/cop/smt/mtm/selectMemoTodoList.do";
 	}
 

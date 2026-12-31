@@ -49,13 +49,15 @@ class EgovMemoTodoControllerOwnershipTest {
 		}
 
 		@Override
-		public void updateMemoTodo(MemoTodo memoTodo) {
+		public boolean updateMemoTodo(MemoTodo memoTodo) {
 			updateCalled = true;
+			return true;
 		}
 
 		@Override
-		public void deleteMemoTodo(MemoTodo memoTodo) {
+		public boolean deleteMemoTodo(MemoTodo memoTodo) {
 			deleteCalled = true;
+			return true;
 		}
 
 		@Override

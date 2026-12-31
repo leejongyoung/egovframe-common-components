@@ -81,8 +81,8 @@ public class EgovMemoTodoServiceImpl extends EgovAbstractServiceImpl implements 
 	 * @param memoTodo - 메모할일 model
 	 */
 	@Override
-	public void updateMemoTodo(MemoTodo memoTodo) {
-		memoTodoDAO.updateMemoTodo(memoTodo);
+	public boolean updateMemoTodo(MemoTodo memoTodo) {
+		return memoTodoDAO.updateMemoTodo(memoTodo);
 	}
 
 	/**
@@ -108,8 +108,8 @@ public class EgovMemoTodoServiceImpl extends EgovAbstractServiceImpl implements 
 	 * @param memoTodo - 메모할일 model
 	 */
 	@Override
-	public void deleteMemoTodo(MemoTodo memoTodo) {
-		memoTodoDAO.deleteMemoTodo(memoTodo);
+	public boolean deleteMemoTodo(MemoTodo memoTodo) {
+		return memoTodoDAO.deleteMemoTodo(memoTodo);
 	}
 
 	/**

@@ -46,9 +46,10 @@ public interface EgovMemoTodoService {
 	 * 메모할일 정보를 수정한다.
 	 * @param MemoTodo - 메모할일 model
 	 * 
-	 * @param memoTodo
+	 * @param memoTodo 조회 당시 버전을 포함한 메모
+	 * @return 같은 버전의 메모 한 건을 처리했을 때만 true
 	 */
-	public void updateMemoTodo(MemoTodo memoTodo);
+	public boolean updateMemoTodo(MemoTodo memoTodo);
 
 	/**
 	 * 메모할일 정보를 등록한다.
@@ -62,9 +63,10 @@ public interface EgovMemoTodoService {
 	 * 메모할일 정보를 삭제한다.
 	 * @param MemoTodo - 메모할일 model
 	 * 
-	 * @param memoTodo
+	 * @param memoTodo 조회 당시 버전을 포함한 메모
+	 * @return 같은 버전의 메모 한 건을 처리했을 때만 true
 	 */
-	public void deleteMemoTodo(MemoTodo memoTodo);
+	public boolean deleteMemoTodo(MemoTodo memoTodo);
 
 	/**
 	 * 메모할일 목록 중 오늘의 할일을 조회한다.

@@ -78,8 +78,8 @@ public class MemoTodoDAO extends EgovComAbstractDAO {
 	 * 
 	 * @param memoTodo
 	 */
-	public void updateMemoTodo(MemoTodo memoTodo) {
-		update("MemoTodoDAO.updateMemoTodo", memoTodo);
+	public boolean updateMemoTodo(MemoTodo memoTodo) {
+		return update("MemoTodoDAO.updateMemoTodo", memoTodo) == 1;
 	}
 
 	/**
@@ -98,8 +98,8 @@ public class MemoTodoDAO extends EgovComAbstractDAO {
 	 * 
 	 * @param memoTodo
 	 */
-	public void deleteMemoTodo(MemoTodo memoTodo) {
-		delete("MemoTodoDAO.deleteMemoTodo", memoTodo);
+	public boolean deleteMemoTodo(MemoTodo memoTodo) {
+		return delete("MemoTodoDAO.deleteMemoTodo", memoTodo) == 1;
 	}
 
 	/**
