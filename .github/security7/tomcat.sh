@@ -188,6 +188,7 @@ snapshot() {
     # psql과 MySQL 계열의 기본 열 구분자가 다르므로 한 열로 출력합니다.
     echo "SELECT CONCAT('$table', ' ', COUNT(*)) FROM $table;"
   done < "$stage/tables" | "${client[@]}" > "$stage/$1.counts"
+  python3 .github/security7/row-digests.py "$db" "$stage/$1.counts" "${client[@]}" > "$stage/$1.rows"
   "${client[@]}" > "$stage/$1.methods" <<'SQL'
 SELECT CONCAT(COALESCE(METHOD_NM, '-'), '|', COUNT(*))
 FROM COMTNSYSLOG GROUP BY METHOD_NM ORDER BY METHOD_NM;
@@ -218,7 +219,7 @@ SQL
 
 compare_snapshot() {
   local part
-  for part in counts methods memo faq files inactive sha256 policy total; do
+  for part in counts rows methods memo faq files inactive sha256 policy total; do
     cmp "$stage/$1.$part" "$stage/$2.$part"
   done
 }
@@ -346,5 +347,5 @@ restore_archive written rewound
 start "$stage/ROOT" ROOT 200 'id="loginForm"' rewound
 python3 .github/security7/recovery.py "$stage"
 mkdir -p target/ops/counts
-mv "$stage"/*.counts "$stage"/*.methods target/ops/counts/
+mv "$stage"/*.counts "$stage"/*.rows "$stage"/*.methods target/ops/counts/
 python3 .github/security7/compare-counts.py

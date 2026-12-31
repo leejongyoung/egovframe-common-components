@@ -149,7 +149,9 @@ bash .github/security7/tomcat.sh maria 4.2.1
 
 마지막에는 게시글을 삭제하기 직전(`written`)의 DB와 파일 백업을 새 DB와 빈 볼륨에 복원합니다. Boot 4에서 원래 두 FAQ의 답변과 파일 네 개를 다시 확인합니다. 같은 제목으로 재등록한 글의 첨부나 앞서 개별 삭제한 파일이 섞이면 실패합니다. `target/chrome/rewound`에서 두 상세 화면과 다운로드 결과를, `target/ops/recovery.json`의 `faq_rows_sha256`에서 복원 전후 FAQ 행의 해시를 확인하세요.
 
-`target/ops/counts`에는 183개 테이블의 행 수와 서비스 메서드별 시스템 로그 건수만 남깁니다. 수정 직후(`edited`, `reopened`, `preserved`), 개별 첨부 삭제 직후(`source`, `restored`, `unchanged`), 게시글 삭제 직후(`removed`, `recovered`, `intact`)마다 백업 원본·복원 직후·복원본에 쓴 뒤의 원본을 대조합니다. 별도 FAQ 추가 결과는 `written`, 동일 제목 재등록 결과는 `recreated`에서 확인하세요.
+`target/ops/counts`에서 19개 시점별로 183개 테이블의 행 수(`.counts`), 전체 열을 포함한 행 내용의 테이블별 SHA-256(`.rows`), 서비스 메서드별 시스템 로그 건수(`.methods`)를 확인할 수 있습니다. 같은 DB에서 백업과 복원본을 비교합니다. 행 순서는 달라도 되지만 중복 수, NULL과 빈 문자열, 바이너리 값은 같아야 합니다. 행 원문과 개별 행의 해시는 업로드하지 않습니다.
+
+FAQ 수정(`edited`, `reopened`, `preserved`), 개별 첨부 삭제(`source`, `restored`, `unchanged`), 게시글 삭제(`removed`, `recovered`, `intact`)와 미사용 첨부 정리 전후에 원본과 복원본을 대조합니다. 정리 과정에서는 `COMTNFILE` 한 행과 `COMTNFILEDETAIL` 두 행만 줄어야 하며 나머지 181개 테이블은 내용까지 그대로여야 합니다.
 
 ## 공통컴포넌트 구동 방법
 
