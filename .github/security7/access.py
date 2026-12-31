@@ -3,6 +3,7 @@
 session은 FDL Access의 로그인·URL 판정과 CORS 사전 요청도 함께 확인합니다.
 """
 import json
+import secrets
 import ssl
 import sys
 from http.cookiejar import CookieJar
@@ -60,7 +61,7 @@ class Admin:
         request(self.client, path, status, form=form)
 
     def user(self, name, role, *, dept=False, new=False):
-        target = name.ljust(20, '0')
+        target = database(f"SELECT ESNTL_ID FROM COMTNGNRLMBER WHERE MBER_ID='{name}'")
         if role is None:
             self.save('/sec/drm/EgovDeptAuthorDelete.do' if dept else '/sec/rgm/EgovAuthorGroupDelete.do', userIds=target)
         else:
@@ -71,6 +72,21 @@ class Admin:
                 self.save('/sec/rgm/EgovAuthorGroupInsert.do', mberTyCodes='USR01', **form)
         saved = database(f"SELECT AUTHOR_CODE FROM COMTNEMPLYRSCRTYESTBS WHERE SCRTY_DTRMN_TRGET_ID='{target}'")
         expect(f'{name}: 저장된 권한', saved, role or '')
+
+    def replace(self, name, screen):
+        """회원을 삭제한 뒤 같은 ID로 다른 회원을 등록합니다. 세 화면 모두 일반회원(USR01)도 삭제합니다."""
+        find = f"SELECT ESNTL_ID FROM COMTNGNRLMBER WHERE MBER_ID='{name}'"
+        self.save(f'/uss/umt/Egov{screen}Delete.do', checkedIdForDel='USR01:' + database(find))
+        expect(f'{name}: 삭제된 회원', database(find), '')
+        yield
+        password = 'Aa1!' + secrets.token_hex(5)
+        self.save('/uss/umt/EgovMberInsert.do', mberId=name, mberNm=name, password=password, password2=password,
+                  passwordHint='P01', passwordCnsr='CI', zip='00000', adres='CI', areaNo='02', middleTelno='0000',
+                  endTelno='0000', moblphonNo='01000000000', mberEmailAdres='ci@example.com', mberSttus='P', groupId='')
+        target = database(find)
+        rows = database(f"SELECT COUNT(*) FROM COMTNEMPLYRSCRTYESTBS WHERE SCRTY_DTRMN_TRGET_ID='{target}'")
+        expect(f'{name}: 새 회원과 권한 행', (bool(target), rows), (True, '0'))
+        yield {'user': name, 'password': password}
 
     def pattern(self, value):
         self.save('/sec/rmt/EgovRoleUpdate.do', roleCode='ci-main', roleNm='CI main', rolePtn=value,
@@ -115,7 +131,23 @@ def check_cors(guest):
     expect('사전 요청이 아닌 OPTIONS', send(guest, 'OPTIONS', ADMIN, tomcat.BASE_URL)[:2], (302, LOGIN))
 
 
-def check_session(admin, one, two):
+def check_reused_id(admin, tls, one):
+    # 삭제한 관리자의 권한은 기존 세션에도, 같은 ID로 등록한 새 회원에게도 남지 않아야 합니다.
+    new = False
+    for screen in ('Mber', 'Emplyr', 'Entrprs'):
+        admin.user('ciChromeOne', 'ROLE_ADMIN', new=new)
+        visit('삭제 전 관리자', one, ADMIN, 200)
+        steps = admin.replace('ciChromeOne', screen)
+        next(steps)
+        visit(f'{screen} 화면에서 삭제한 회원', one, ADMIN, *DENIED)
+        one, new = login(tls, next(steps), MAIN, False), True
+        visit('같은 ID로 등록한 회원', one, ADMIN, *DENIED)
+    admin.user('ciChromeOne', 'ROLE_USER', new=True)
+    visit('권한을 받은 새 회원', one, ADMIN, 403)
+    return one
+
+
+def check_session(admin, tls, one, two):
     expect('관리자의 다른 출처 요청', send(admin.client, 'GET', ADMIN, ORIGIN), (200, '', ORIGIN))
     # 회원은 모든 .do 주소가 허용되므로 관리자 화면은 @RequireAdmin이 403으로 거부합니다.
     for client in (one, two):
@@ -128,6 +160,7 @@ def check_session(admin, one, two):
     visit('다른 회원', two, ADMIN, 403)
     admin.user('ciChromeOne', 'ROLE_USER')
     visit('관리자 권한이 회수된 회원', one, ADMIN, 403)
+    one = check_reused_id(admin, tls, one)
     admin.user('ciChromeTwo', 'ROLE_ADMIN', dept=True)
     visit('부서 화면에서 관리자 권한을 받은 회원', two, ADMIN, 200)
     admin.user('ciChromeTwo', None, dept=True)
@@ -175,7 +208,7 @@ def main():
     if secured:
         check_security(Admin(admin, True), one)
     else:
-        check_session(Admin(admin, False), one, two)
+        check_session(Admin(admin, False), tls, one, two)
     print(f'Access: {mode} policy changes applied without restart')
 
 
