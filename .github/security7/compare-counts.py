@@ -32,11 +32,10 @@ def compare():
         'recreated': (2, 3, 6),
         'cleaned': (2, 2, 4),
         'inspected': (2, 2, 4),
-        'memoUpdated': (2, 2, 4),
-        'memoDeleted': (2, 2, 4),
-        'memoChecked': (2, 2, 4),
-        'memoRead': (2, 2, 4),
     }
+    for prefix in ('memo', 'overlap'):
+        for suffix in ('Updated', 'Deleted', 'Checked', 'Read'):
+            expected_rows[prefix + suffix] = (2, 2, 4)
     for phase, expected in expected_rows.items():
         raw = folder / f'{phase}.counts'
         rows = {name.upper(): n for name, n in read_values(raw, ' ').items()}
@@ -67,10 +66,16 @@ def compare():
         'removed': ('recovered', 'intact'),
         'recreated': ('preclean', 'untouched', 'retained'),
         'cleaned': ('postclean', 'stable'),
-        'memoUpdated': ('memoReopened', 'memoKept', 'memoReverted'),
-        'memoDeleted': ('memoGone', 'memoIntact'),
-        'memoChecked': ('memoStable',),
     }
+    for prefix in ('memo', 'overlap'):
+        copies[prefix + 'Updated'] = (prefix + 'Reopened', prefix + 'Kept', prefix + 'Reverted')
+        copies[prefix + 'Deleted'] = (prefix + 'Gone', prefix + 'Intact')
+        copies[prefix + 'Checked'] = (prefix + 'Stable',)
+    for before, after, changes in [('memoRead', 'overlapUpdated', (4, 0)), ('overlapUpdated', 'overlapDeleted', (0, 1))]:
+        actual = tuple(logs[after].get(method, 0) - logs[before].get(method, 0)
+                       for method in ('updateMemoTodo', 'deleteMemoTodo'))
+        if actual != changes or logs[after].get('insertMemoTodo') != logs[before].get('insertMemoTodo'):
+            raise SystemExit(f'{db}/{after}: 두 창에서 수정·삭제한 메모의 쓰기 횟수가 다릅니다: {actual}')
     for original, (_, _, expected) in expected_rows.items():
         unused = 2 if original in ('removed', 'recreated') else 0
         for phase in (original, *copies.get(original, ())):

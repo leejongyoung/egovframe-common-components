@@ -108,11 +108,13 @@ MySQL 8.0.46, PostgreSQL 17.6, MariaDB 11.4.14 각각 저장소의 DDL·DML로 �
 
 최신 WAR에서 관리자와 두 일반회원이 별도 Chrome 환경으로 한 번씩 로그인합니다. 관리자가 권한관리 화면에서 `ROLE_USER`의 `ci-main`을 등록했다 해제하면 두 회원 모두 재로그인 없이 `403 → 200 → 403`으로 바뀌어야 합니다. 매 단계에서 화면·DB·두 회원의 응답과 별도 관리자 전용 주소의 403을 확인합니다. 한 회원이 로그아웃한 뒤에도 다른 회원과 관리자의 로그인이 유지돼야 합니다. 결과는 `target/chrome`에 저장합니다.
 
-`test/common-boot4-memo-lifecycle`의 CI는 앞선 18개 조합마다 Spring 6.2.19-egov.2 전환 전 WAR, 현재 WAR와 시점별 복원본을 검증합니다. 전환 전·전환 후·첫 Spring 6 복귀 시 Chrome에서 일반회원의 로그인·한글 메모 등록·검색·상세 조회·로그아웃과 프레임 메뉴·재로그인을 확인합니다. 처리되지 않은 JavaScript 예외가 한 건이라도 있으면 실패합니다.
+`test/common-boot4-memo-overlap`의 CI는 앞선 18개 조합마다 Spring 6.2.19-egov.2 전환 전 WAR, 현재 WAR와 시점별 복원본을 검증합니다. 전환 전·전환 후·첫 Spring 6 복귀 시 Chrome에서 일반회원의 로그인·한글 메모 등록·검색·상세 조회·로그아웃과 프레임 메뉴·재로그인을 확인합니다. 처리되지 않은 JavaScript 예외가 한 건이라도 있으면 실패합니다.
 
 FAQ 복원 후 일반회원이 Boot 4에서 작성한 메모의 제목·본문·시간을 수정합니다. 종료 시각이 시작보다 빠르면 저장되지 않아야 합니다. 수정한 메모를 새 DB에 복원한 뒤 삭제를 한 번 취소하고 다시 삭제합니다. Spring 6에서 삭제 후 백업을 열면 다른 메모 두 건만 남고, 삭제 직전 백업을 열면 같은 ID의 수정본도 돌아와야 합니다. `target/ops`의 `memoEdit`, `memoDelete`, `memoAbsent`, `memoRecovered` 화면과 JSON에서 확인하세요.
 
 네 단계마다 관리자와 일반회원 두 명이 새 Chrome 환경에서 로그인합니다. 권한 변경은 재로그인 없이 반영돼야 하며 다른 회원이 로그아웃한 뒤에도 작성자에게 같은 메모가 보여야 합니다. `target/chrome`의 단계별 `policy.json`에서 작성자의 메모 ID와 권한 변경 전후의 결과를 확인하세요.
+
+같은 작성자가 두 창에서 한 메모를 열고 서로 다른 제목·본문·시각으로 A→B, B→A 순서로 저장합니다. 각 저장 직후 상세 화면과 DB에서 어떤 값이 남는지 대조합니다. 이어서 한 창에서 삭제하면 이미 열려 있던 수정·상세 화면에서 저장과 재삭제를 시도해도 삭제 상태가 유지돼야 합니다. `target/ops/overlap*.json`과 화면에서 제출 순서, 응답, 삭제 전후 백업의 Spring 6 복원 결과를 확인하세요. 두 양식을 함께 열되 제출 순서를 통제하며, 두 요청이 DB에서 동시에 실행되는 부하 시험은 아닙니다.
 
 두 Spring 6 WAR에 [PR #1420](https://github.com/eGovFramework/egovframe-common-components/pull/1420)의 로그인·본문 JSP를 Maven 패키징 전에 반영합니다. 현재 WAR 소스에 포함된 두 JSP를 전용 빌드 사본으로 복사하고, WAR 내부와 실제 배포본에서 [5319302f6d](https://github.com/leejongyoung/egovframe-common-components/commit/5319302f6d9bd217e45066b550cc099217f80195)의 SHA-256과 대조합니다.
 
@@ -153,7 +155,7 @@ bash .github/security7/tomcat.sh maria 4.2.1
 
 마지막에는 게시글을 삭제하기 직전(`written`)의 DB와 파일 백업을 새 DB와 빈 볼륨에 복원합니다. Boot 4에서 원래 두 FAQ의 답변과 파일 네 개를 다시 확인합니다. 같은 제목으로 재등록한 글의 첨부나 앞서 개별 삭제한 파일이 섞이면 실패합니다. `target/chrome/rewound`에서 두 상세 화면과 다운로드 결과를, `target/ops/recovery.json`의 `faq_rows_sha256`에서 복원 전후 FAQ 행의 해시를 확인하세요.
 
-`target/ops/counts`에서 29개 시점별로 183개 테이블의 행 수(`.counts`), 전체 열을 포함한 행 내용의 테이블별 SHA-256(`.rows`), 서비스 메서드별 시스템 로그 건수(`.methods`)를 확인할 수 있습니다. 같은 DB에서 백업과 복원본을 비교합니다. 행 순서는 달라도 되지만 중복 수, NULL과 빈 문자열, 바이너리 값은 같아야 합니다. 행 원문과 개별 행의 해시는 업로드하지 않습니다.
+`target/ops/counts`에서 39개 시점별로 183개 테이블의 행 수(`.counts`), 전체 열을 포함한 행 내용의 테이블별 SHA-256(`.rows`), 서비스 메서드별 시스템 로그 건수(`.methods`)를 확인할 수 있습니다. 같은 DB에서 백업과 복원본을 비교합니다. 행 순서는 달라도 되지만 중복 수, NULL과 빈 문자열, 바이너리 값은 같아야 합니다. 행 원문과 개별 행의 해시는 업로드하지 않습니다.
 
 FAQ 수정(`edited`, `reopened`, `preserved`), 개별 첨부 삭제(`source`, `restored`, `unchanged`), 게시글 삭제(`removed`, `recovered`, `intact`)와 미사용 첨부 정리 전후에 원본과 복원본을 대조합니다. 정리 과정에서는 `COMTNFILE` 한 행과 `COMTNFILEDETAIL` 두 행만 줄어야 하며 나머지 181개 테이블은 내용까지 그대로여야 합니다.
 

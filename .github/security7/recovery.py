@@ -54,8 +54,9 @@ before_cleanup = ('recreated', 'preclean', 'untouched', 'retained')
 after_cleanup = ('cleaned', 'postclean', 'inspected', 'stable')
 after_delete = ('removed', 'recovered', 'intact') + before_cleanup
 snapshots = ('edited', 'reopened', 'preserved', 'source', 'restored', 'written', 'unchanged') + after_delete + after_cleanup + ('rewound',)
-memo_edited = ('memoUpdated', 'memoReopened', 'memoKept', 'memoReverted', 'memoRead')
-memo_deleted = ('memoDeleted', 'memoGone', 'memoChecked', 'memoIntact', 'memoStable')
+memo_rounds = ('memo', 'overlap')
+memo_edited = tuple(prefix + name for prefix in memo_rounds for name in ('Updated', 'Reopened', 'Kept', 'Reverted', 'Read'))
+memo_deleted = tuple(prefix + name for prefix in memo_rounds for name in ('Deleted', 'Gone', 'Checked', 'Intact', 'Stable'))
 snapshots += memo_edited + memo_deleted
 roles = {name: (stage / f'{name}.policy').read_text().strip() for name in snapshots}
 if any(value != 'ROLE_ADMIN' for value in roles.values()):
@@ -90,8 +91,18 @@ if original_memos.keys() != edited_memos.keys() or original_memos[target] == edi
 deleted_memos = {key: row for key, row in original_memos.items() if key != target}
 if deleted_memos != {key: row for key, row in edited_memos.items() if key != target}:
     raise SystemExit('메모 수정 중 다른 행이 달라졌습니다.')
+overlap_rows = memo_rows('overlapUpdated')
+if (overlap_rows.keys() != edited_memos.keys() or overlap_rows[target] == edited_memos[target]
+        or any(overlap_rows[key] != row for key, row in deleted_memos.items())):
+    raise SystemExit('두 창 편집 후 대상 메모 또는 다른 메모가 예상과 다릅니다.')
+for phase in ('overlapEdit', 'overlapDelete', 'overlapAbsent', 'overlapRecovered'):
+    browser = json.loads((ops / f'{phase}.json').read_text())
+    expected = {**survivors, 'secondA': target} if phase in ('overlapEdit', 'overlapRecovered') else survivors
+    if browser['phase'] != phase or browser['db'] != report['db'] or browser['records'] != expected or browser['pageErrors']:
+        raise SystemExit(f'{phase}: 두 창 편집 후 복원된 메모가 다릅니다.')
 for name in memo_edited + memo_deleted:
-    if memo_rows(name) != (edited_memos if name in memo_edited else deleted_memos):
+    saved = overlap_rows if name.startswith('overlap') else edited_memos
+    if memo_rows(name) != (saved if name in memo_edited else deleted_memos):
         raise SystemExit(f'{name}: 복원 후 메모 원문 불일치')
     for suffix in ('files', 'sha256'):
         if (stage / f'{name}.{suffix}').read_bytes() != (stage / f'written.{suffix}').read_bytes():

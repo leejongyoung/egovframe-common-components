@@ -65,12 +65,12 @@ start() {
           check_policy candidate "${client[@]}"
         elif [[ $5 == restored ]]; then
           check_policy restored "${client[@]}" --source "${original_client[@]}"
-        elif [[ $5 != previous && $5 != memo* ]]; then
+        elif [[ $5 != previous && $5 != memo* && $5 != overlap* ]]; then
           check_policy "$5" "${client[@]}"
         fi
         local member_phase=$5
         if [[ $5 == rewound ]]; then member_phase=memoEdit; fi
-        if [[ -n ${PREVIOUS_WAR:-} && $member_phase =~ ^(previous|candidate|restored|memoEdit|memoDelete|memoAbsent|memoRecovered)$ ]]; then
+        if [[ -n ${PREVIOUS_WAR:-} && $member_phase =~ ^(previous|candidate|restored|memo.*|overlap.*)$ ]]; then
           node .github/security7/browser.mjs "$url" "$db" "$member_phase" "$stage/member.json" "$spki" "${client[@]}"
           if [[ $member_phase == memo* ]]; then
             check_policy "$member_phase" "$stage/member.json" "${client[@]}" --source "${original_client[@]}"
@@ -351,24 +351,30 @@ promote_copy
 restore_archive written rewound
 start "$stage/ROOT" ROOT 200 'id="loginForm"' rewound
 
-# 일반회원의 수정본을 복제한 뒤 복원본에서만 메모를 삭제합니다.
-promote_copy
-restore_checkpoint memoUpdated memoReopened
-start "$stage/ROOT" ROOT 200 'id="loginForm"' memoDelete
-save_checkpoint memoDeleted
-check_original memoUpdated memoKept
+# 일반 수정과 두 창 편집 모두 삭제 전후를 별도 DB에 복원하고 Spring 6에서 다시 엽니다.
+recover_memo() {
+  local prefix=$1
+  promote_copy
+  restore_checkpoint "${prefix}Updated" "${prefix}Reopened"
+  start "$stage/ROOT" ROOT 200 'id="loginForm"' "${prefix}Delete"
+  save_checkpoint "${prefix}Deleted"
+  check_original "${prefix}Updated" "${prefix}Kept"
 
-# 삭제 후와 직전의 백업을 서로 다른 DB에 복원하고 Spring 6에서 다시 엽니다.
-promote_copy
-restore_archive memoDeleted memoGone
-start "$stage/restored" ROOT 200 'id="loginForm"' memoAbsent
-snapshot memoChecked
-check_original memoDeleted memoIntact
-promote_copy
-restore_archive memoUpdated memoReverted
-start "$stage/restored" ROOT 200 'id="loginForm"' memoRecovered
-snapshot memoRead
-check_original memoChecked memoStable
+  promote_copy
+  restore_archive "${prefix}Deleted" "${prefix}Gone"
+  start "$stage/restored" ROOT 200 'id="loginForm"' "${prefix}Absent"
+  snapshot "${prefix}Checked"
+  check_original "${prefix}Deleted" "${prefix}Intact"
+  promote_copy
+  restore_archive "${prefix}Updated" "${prefix}Reverted"
+  start "$stage/restored" ROOT 200 'id="loginForm"' "${prefix}Recovered"
+  snapshot "${prefix}Read"
+  check_original "${prefix}Checked" "${prefix}Stable"
+}
+
+recover_memo memo
+start "$stage/ROOT" ROOT 200 'id="loginForm"' overlapEdit
+recover_memo overlap
 python3 .github/security7/recovery.py "$stage"
 mkdir -p target/ops/counts
 mv "$stage"/*.counts "$stage"/*.rows "$stage"/*.methods target/ops/counts/

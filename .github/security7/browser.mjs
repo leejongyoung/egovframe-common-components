@@ -7,7 +7,8 @@ const [base, db, phase, memberFile, spki, client, ...args] = process.argv.slice(
 const { user, password } = JSON.parse(readFileSync(memberFile, 'utf8'));
 const stages = ['previous', 'candidate', 'restored'];
 const lifecycle = ['memoEdit', 'memoDelete', 'memoAbsent', 'memoRecovered'];
-assert.ok(stages.includes(phase) || lifecycle.includes(phase));
+const overlap = ['overlapEdit', 'overlapDelete', 'overlapAbsent', 'overlapRecovered'];
+assert.ok(stages.includes(phase) || lifecycle.includes(phase) || overlap.includes(phase));
 const title = key => `운영회귀 ${db} ${key}`;
 const body = key => `한글 메모 ${db} ${key} - 저장과 복원`;
 const list = '/cop/smt/mtm/selectMemoTodoList.do';
@@ -16,22 +17,26 @@ const browser = await chromium.launch({ channel: 'chrome', args: [`--ignore-cert
 const context = await browser.newContext({ locale: 'ko-KR', viewport: { width: 1440, height: 900 } });
 await context.route('**/*', route => route.request().url().startsWith(base + '/') ? route.continue() : route.abort());
 const page = await context.newPage();
-page.setDefaultTimeout(20000);
 const errors = [];
 const reloads = { _top: 0, _left: 0 };
 page.on('framenavigated', frame => { if (Object.hasOwn(reloads, frame.name())) reloads[frame.name()]++; });
 const dialogs = [];
 let cancel = false;
-page.on('dialog', dialog => {
-  const accept = dialog.type() === 'confirm' && !cancel;
-  dialogs.push({ type: dialog.type(), message: dialog.message(), accept });
-  return accept ? dialog.accept() : dialog.dismiss();
-});
-page.on('pageerror', error => errors.push(error));
-const screenshot = name => page.screenshot({ path: `target/ops/${phase}-${name}.png` });
+function observe(tab) {
+  tab.setDefaultTimeout(20000);
+  tab.on('dialog', dialog => {
+    const accept = dialog.type() === 'confirm' && !cancel;
+    dialogs.push({ type: dialog.type(), message: dialog.message(), accept });
+    return accept ? dialog.accept() : dialog.dismiss();
+  });
+  tab.on('pageerror', error => errors.push(error));
+  return tab;
+}
+observe(page);
+const screenshot = (name, tab = page) => tab.screenshot({ path: `target/ops/${phase}-${name}.png` });
 
-async function visit(path) {
-  const response = await page.goto(base + path);
+async function visit(path, tab = page) {
+  const response = await tab.goto(base + path);
   assert.equal(response.status(), 200, path);
 }
 
@@ -191,14 +196,119 @@ async function changeMemo() {
     await screenshot('absent');
     await visit(list);
   }
-  assert.equal(await links.count(), remaining.updated ? 3 : 2);
+  await checkSurvivors(remaining, records);
+  return { records: remaining, date, dialogs };
+}
+
+async function checkSurvivors(remaining, records) {
+  assert.equal(await links.count(), Object.keys(remaining).length + 2);
   await screenshot('list');
   for (const key of ['previous', 'restored']) {
     remaining[key] = await detail(page, key);
     assert.equal(remaining[key], records[key]);
     await visit(list);
   }
-  return { records: remaining, date, dialogs };
+}
+
+// 같은 작성자의 두 창에서 같은 버전을 연 다음, 제출 순서만 바꿉니다.
+const intervals = {
+  updated: ['13:15', '14:45'], firstA: ['10:05', '11:15'], firstB: ['12:20', '13:30'],
+  secondB: ['14:35', '15:45'], secondA: ['16:10', '17:50'],
+};
+
+async function checkVersion(tab, key, id, date) {
+  assert.equal(await detail(tab, key), id);
+  const [start, end] = intervals[key];
+  const displayed = await tab.locator('.wTable tr').first().locator('td').innerText();
+  assert.equal(displayed.replace(/\s+/g, ''), `${date}${start}~${end}`);
+  assert.equal(query(`SELECT COUNT(*) FROM COMTNMEMOTODO WHERE TODO_ID='${id}'
+    AND TODO_BEGIN_TIME='${date}${start.replace(':', '')}' AND TODO_END_TIME='${date}${end.replace(':', '')}';`), '1');
+}
+
+async function prepareEdit(tab, from, next) {
+  await tab.locator('input[onclick*="fn_egov_update_memotodo"]').click();
+  assert.equal(await tab.locator('#todoNm').inputValue(), title(from));
+  assert.equal(await tab.locator('#todoCn').inputValue(), body(from));
+  await tab.locator('#todoNm').fill(title(next));
+  await tab.locator('#todoCn').fill(body(next));
+  for (const [field, time] of [['Begin', intervals[next][0]], ['End', intervals[next][1]]]) {
+    const [hour, minute] = time.split(':');
+    await tab.locator(`#todo${field}Hour`).selectOption(hour);
+    await tab.locator(`#todo${field}Min`).selectOption(minute);
+  }
+}
+
+async function submit(tab, action, expected) {
+  const url = `${base}/cop/smt/mtm/${action}MemoTodo.do`;
+  const button = action === 'update' ? 'input.s_submit' : 'a[onclick*="fn_egov_delete_memotodo"]';
+  const [response] = await Promise.all([
+    tab.waitForResponse(r => r.url() === url && r.request().method() === 'POST'),
+    tab.locator(button).click(),
+  ]);
+  assert.equal(response.status(), expected, action);
+  await tab.locator(expected === 403 ? '.error p.title' : '.board_list').waitFor();
+  return response.status();
+}
+
+async function overlappingMemos() {
+  const { records, date } = JSON.parse(readFileSync('target/ops/memoRecovered.json', 'utf8'));
+  const id = records.updated;
+  assert.match(id, /^[A-Za-z0-9_-]+$/);
+  const writes = [];
+  const remaining = {};
+  if (phase === 'overlapEdit') {
+    const other = observe(await context.newPage());
+    const tabs = { A: page, B: other };
+    let current = 'updated';
+    for (const [round, order] of [['first', 'AB'], ['second', 'BA']]) {
+      for (const window of order) {
+        const tab = tabs[window];
+        await visit(list, tab);
+        await checkVersion(tab, current, id, date);
+        await prepareEdit(tab, current, round + window);
+      }
+      const opened = current;
+      for (const window of order) {
+        const tab = tabs[window];
+        const status = await submit(tab, 'update', 200);
+        current = round + window;
+        await checkVersion(tab, current, id, date);
+        await screenshot(current, tab);
+        writes.push({ window, opened, saved: current, status, time: intervals[current] });
+      }
+    }
+    await other.close();
+    remaining[current] = id;
+  } else if (phase === 'overlapDelete') {
+    const edit = observe(await context.newPage());
+    const duplicate = observe(await context.newPage());
+    for (const tab of [page, edit, duplicate]) {
+      await visit(list, tab);
+      await checkVersion(tab, 'secondA', id, date);
+    }
+    await prepareEdit(edit, 'secondA', 'firstB');
+    for (const [tab, action, expected] of [[page, 'delete', 200], [edit, 'update', 403], [duplicate, 'delete', 403]]) {
+      const status = await submit(tab, action, expected);
+      assert.equal(query(`SELECT COUNT(*) FROM COMTNMEMOTODO WHERE TODO_ID='${id}';`), '0');
+      writes.push({ action, status });
+      await screenshot(`${action}-${status}`, tab);
+    }
+    await edit.close();
+    await duplicate.close();
+  } else if (phase === 'overlapRecovered') {
+    await checkVersion(page, 'secondA', id, date);
+    remaining.secondA = id;
+    await screenshot('restored');
+  }
+  await visit(list);
+  if (!remaining.secondA) {
+    assert.equal(query(`SELECT COUNT(*) FROM COMTNMEMOTODO WHERE TODO_ID='${id}';`), '0');
+    await search('secondA', false);
+    await screenshot('absent');
+    await visit(list);
+  }
+  await checkSurvivors(remaining, records);
+  return { records: remaining, date, writes, dialogs };
 }
 
 try {
@@ -206,7 +316,8 @@ try {
   await login(page.mainFrame());
   await visit(list);
   const registration = stages.includes(phase);
-  const result = registration ? { records: await register() } : await changeMemo();
+  const result = registration ? { records: await register() }
+    : lifecycle.includes(phase) ? await changeMemo() : await overlappingMemos();
   await visit('/EgovContent.do');
   await page.locator(logout).click();
   await page.locator('#loginForm').waitFor();
