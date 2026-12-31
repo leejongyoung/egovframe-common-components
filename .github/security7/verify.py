@@ -101,7 +101,7 @@ def verify(boot, starters, db, port):
     if security_tests < 38 or batch_tests < 22 or len(cases) - security_tests - batch_tests < 1306:
         raise SystemExit(f'공통컴포넌트 테스트 누락: 전체 {len(cases)}건 중 보안 {security_tests}건, EasyBatch {batch_tests}건')
     print(f'Common security: {security_tests}, EasyBatch: {batch_tests} passed (included in WAR tests)')
-    modules = [(FDL, 56), (ACCESS, 16), (CMMN, 123), (STRING, 189), (LOGGING, 40), (starters / 'starter-tests', 2)]
+    modules = [(FDL, 56), (ACCESS, 23), (CMMN, 123), (STRING, 189), (LOGGING, 40), (starters / 'starter-tests', 2)]
     for name, count in [('access', 6), ('crypto', 2), ('logging', 28), ('security', 23)]:
         modules.append((starters / f'org.egovframe.boot.starter.{name}', count))
     for module, minimum in modules:
