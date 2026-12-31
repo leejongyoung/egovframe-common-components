@@ -93,7 +93,7 @@ def verify(boot, starters, db, port):
                     *(f'-D{k}.version={v}' for k, v in versions.items()),
                     '-Ptest', '-DskipTests=false', '-DfailIfNoTests=true', 'clean', 'verify'], check=True)
     verify_war(boot, framework, security, batch)
-    cases = test_ids(COMMON, 1380)
+    cases = test_ids(COMMON, 1385)
     (COMMON / 'target/common-tests.txt').write_text(''.join(t + '\n' for t in sorted(cases)), encoding='utf-8')
     security_tests = sum(case.startswith(('egovframework.com.security.',
                           'egovframework.com.uat.uia.filter.EgovSpringSecurityLoginFilterTest#')) for case in cases)

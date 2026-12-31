@@ -11,7 +11,7 @@ from urllib.error import HTTPError
 from urllib.request import HTTPCookieProcessor, HTTPSHandler, Request, build_opener
 
 import tomcat
-from tomcat import ADMIN, CONTENT, LOGIN, LOGOUT, NoRedirect, csrf, database, request
+from tomcat import ADMIN, CONTENT, LOGIN, LOGOUT, NoRedirect, _create_member, csrf, database, request
 
 ACTION_LOGIN = '/uat/uia/actionLogin.do'
 MAIN = '/uat/uia/actionMain.do'
@@ -109,7 +109,23 @@ def login(tls, member, landing, secured):
     return client
 
 
-def check_security(admin, one):
+def check_deleted_session(admin, tls, other):
+    # 새 로그인을 거부하는 설정이므로, 삭제한 회원의 세션이 접속 중으로 남으면 같은 ID의 새 회원이 로그인하지 못합니다.
+    name = 'ciDeletedAdmin'
+    client = login(tls, {'user': name, 'password': _create_member(name, 'ROLE_ADMIN')}, CONTENT, True)
+    for screen in ('Mber', 'Emplyr', 'Entrprs'):
+        visit('삭제 전 관리자', client, ADMIN, 200)
+        steps = admin.replace(name, screen)
+        next(steps)
+        visit(f'{screen} 화면에서 삭제한 관리자의 세션', client, ADMIN, 302, CONTENT)
+        visit('만료된 뒤 다시 요청한 관리자', client, ADMIN, 302, LOGIN)
+        visit('삭제하지 않은 회원', other, CONTENT, 200)
+        member = next(steps)
+        admin.user(name, 'ROLE_ADMIN', new=True)
+        client = login(tls, member, CONTENT, True)
+
+
+def check_security(admin, tls, one):
     # ci-main은 관리자에게만 연결돼 있으므로 이 롤의 패턴을 본문으로 옮기면 회원은 거부돼야 합니다.
     visit('패턴 변경 전 회원', one, CONTENT, 200)
     admin.pattern('/EgovContent[.]do')
@@ -118,6 +134,7 @@ def check_security(admin, one):
     admin.pattern('/uat/uia/actionMain[.]do')
     visit('패턴 복원 후 회원', one, CONTENT, 200)
     visit('패턴 복원 후 회원', one, MAIN, 403)
+    check_deleted_session(admin, tls, one)
 
 
 def check_cors(guest):
@@ -206,7 +223,7 @@ def main():
     admin, one, two = (login(tls, members[name], CONTENT if secured else MAIN, secured)
                        for name in ('ciChromeAdmin', 'ciChromeOne', 'ciChromeTwo'))
     if secured:
-        check_security(Admin(admin, True), one)
+        check_security(Admin(admin, True), tls, one)
     else:
         check_session(Admin(admin, False), tls, one, two)
     print(f'Access: {mode} policy changes applied without restart')
