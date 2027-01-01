@@ -15,6 +15,7 @@ from tomcat import ADMIN, CONTENT, LOGIN, LOGOUT, NoRedirect, _create_member, cs
 
 ACTION_LOGIN = '/uat/uia/actionLogin.do'
 MAIN = '/uat/uia/actionMain.do'
+MESSENGER = '/cop/msg/websocketMessengerView.do'
 ORIGIN = 'https://front.example.com'
 DENIED = (302, LOGIN + '?auth_error=1')
 
@@ -128,6 +129,18 @@ def refuse_login(tls, member, secured):
     else:
         request(client, ACTION_LOGIN, 302, redirect=LOGIN, form=form)
     visit('로그인이 거부된 사용자', client, ADMIN, 302, LOGIN)
+
+
+def check_refused_login(admin, name, other):
+    # 메신저는 세션의 loginVO를 신원으로 쓰므로, 거부된 로그인이 이 값을 바꾸면 다른 회원으로 접속됩니다.
+    form = {'id': other['user'], 'password': other['password'], 'userSe': 'GNR'}
+    limited = {**form, '_csrf': csrf(request(admin, LOGIN, 200))}
+    for status, redirect, values in ((403, None, form), (302, LOGIN, limited)):  # CSRF 오류, 동시 접속 제한
+        request(admin, ACTION_LOGIN, status, redirect=redirect, form=values)
+        for path in (CONTENT, MESSENGER):
+            page = request(admin, path, 200)
+            if name not in page or other['user'] in page:
+                raise SystemExit(f'{path}: 거부된 로그인 뒤 사용자가 {name}이 아닙니다.')
 
 
 def check_status(admin, tls):
@@ -259,6 +272,7 @@ def main():
                        for name in ('ciChromeAdmin', 'ciChromeOne', 'ciChromeTwo'))
     check_status(Admin(admin, secured), tls)
     if secured:
+        check_refused_login(admin, 'ciChromeAdmin', members['ciChromeTwo'])
         check_security(Admin(admin, True), tls, one)
     else:
         check_session(Admin(admin, False), tls, one, two)
