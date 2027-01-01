@@ -79,7 +79,8 @@ class Admin:
         self.save(f'/uss/umt/Egov{screen}Delete.do', checkedIdForDel='USR01:' + database(find))
         expect(f'{name}: 삭제된 회원', database(find), '')
         yield
-        password = 'Aa1!' + secrets.token_hex(5)
+        # 연속되거나 반복된 문자 3개를 금지하는 규칙에 걸리지 않도록 이웃하지 않는 문자를 한 번씩만 씁니다.
+        password = 'Aa1!' + ''.join(secrets.SystemRandom().sample('acegikmoqsuwy', 10))
         self.save('/uss/umt/EgovMberInsert.do', mberId=name, mberNm=name, password=password, password2=password,
                   passwordHint='P01', passwordCnsr='CI', zip='00000', adres='CI', areaNo='02', middleTelno='0000',
                   endTelno='0000', moblphonNo='01000000000', mberEmailAdres='ci@example.com', mberSttus='P', groupId='')
