@@ -89,6 +89,14 @@ class Admin:
         expect(f'{name}: 새 회원과 권한 행', (bool(target), rows), (True, '0'))
         yield {'user': name, 'password': password}
 
+    def status(self, name, value):
+        target = database(f"SELECT ESNTL_ID FROM COMTNGNRLMBER WHERE MBER_ID='{name}'")
+        # 비밀번호는 입력값 검증에만 쓰이고 이 화면에서는 저장되지 않습니다.
+        self.save('/uss/umt/EgovMberSelectUpdt.do', uniqId=target, mberId=name, mberNm=name, password='Aa1!acegik',
+                  passwordHint='P01', passwordCnsr='CI', zip='00000', adres='CI', areaNo='02', middleTelno='0000',
+                  endTelno='0000', moblphonNo='01000000000', mberEmailAdres='ci@example.com', mberSttus=value, groupId='')
+        expect(f'{name}: 저장된 상태', database(f"SELECT MBER_STTUS FROM COMTNGNRLMBER WHERE MBER_ID='{name}'"), value)
+
     def pattern(self, value):
         self.save('/sec/rmt/EgovRoleUpdate.do', roleCode='ci-main', roleNm='CI main', rolePtn=value,
                   roleDc='CI', roleTyp='url', roleSort='0')
@@ -108,6 +116,40 @@ def login(tls, member, landing, secured):
     if f'{name}({name})' not in request(client, CONTENT, 200):
         raise SystemExit(f'{name}: 로그인 사용자 표시가 일치하지 않습니다.')
     return client
+
+
+def refuse_login(tls, member, secured):
+    client = Browser(tls)
+    form = {'id': member['user'], 'password': member['password'], 'userSe': 'GNR'}
+    page = request(client, LOGIN, 200)
+    if secured:
+        # 로그인 필터는 이동하지 않고 로그인 화면을 바로 표시합니다.
+        request(client, ACTION_LOGIN, 200, form={**form, '_csrf': csrf(page)})
+    else:
+        request(client, ACTION_LOGIN, 302, redirect=LOGIN, form=form)
+    visit('로그인이 거부된 사용자', client, ADMIN, 302, LOGIN)
+
+
+def check_status(admin, tls):
+    # 승인 상태가 아니면 새 로그인뿐 아니라 이미 로그인한 세션에서도 권한을 쓸 수 없어야 합니다.
+    # 두 인증 방식이 DB 하나를 이어서 쓰므로 회원을 따로 둡니다.
+    secured = admin.secured
+    name = 'ciStatusSecurity' if secured else 'ciStatusSession'
+    member = {'user': name, 'password': _create_member(name, 'ROLE_ADMIN')}
+    admin.user(name, 'ROLE_ADMIN')
+    for status in ('D', 'A'):
+        client = login(tls, member, CONTENT if secured else MAIN, secured)
+        admin.status(name, 'P')
+        visit('상태를 바꾸지 않은 관리자', client, ADMIN, 200)
+        admin.status(name, status)
+        if secured:
+            visit(f'{status} 상태로 바꾼 관리자', client, ADMIN, 302, CONTENT)
+            visit('만료된 뒤 다시 요청한 관리자', client, ADMIN, 302, LOGIN)
+        else:
+            visit(f'{status} 상태로 바꾼 관리자', client, ADMIN, *DENIED)
+        refuse_login(tls, member, secured)
+        admin.status(name, 'P')
+    visit('다시 승인한 관리자', login(tls, member, CONTENT if secured else MAIN, secured), ADMIN, 200)
 
 
 def check_deleted_session(admin, tls, other):
@@ -211,18 +253,11 @@ def main():
     if not secured:
         check_cors(Browser(tls))
     members = {member['user']: member for member in json.load(sys.stdin)}
-    wrong = Browser(tls)
-    form = {'id': 'ciChromeOne', 'password': 'wrong-password', 'userSe': 'GNR'}
-    page = request(wrong, LOGIN, 200)
-    if secured:
-        # 로그인 필터는 이동하지 않고 로그인 화면을 바로 표시합니다.
-        request(wrong, ACTION_LOGIN, 200, form={**form, '_csrf': csrf(page)})
-    else:
-        request(wrong, ACTION_LOGIN, 302, redirect=LOGIN, form=form)
-    visit('비밀번호가 틀린 사용자', wrong, ADMIN, 302, LOGIN)
+    refuse_login(tls, {'user': 'ciChromeOne', 'password': 'wrong-password'}, secured)
 
     admin, one, two = (login(tls, members[name], CONTENT if secured else MAIN, secured)
                        for name in ('ciChromeAdmin', 'ciChromeOne', 'ciChromeTwo'))
+    check_status(Admin(admin, secured), tls)
     if secured:
         check_security(Admin(admin, True), tls, one)
     else:
